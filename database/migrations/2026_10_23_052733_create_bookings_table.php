@@ -16,7 +16,7 @@ return new class extends Migration
             $table->char('pnr', 10)->unique();          // 10-digit PNR, like IRCTC
             $table->unsignedBigInteger('user_id');
             $table->unsignedBigInteger('journey_id');
-            $table->string('status', 16);               // CONFIRMED for now; a full state machine in M03
+            $table->string('status', 16);               // CONFIRMED for now; a full state machine in M03  // cancell will come later 
             $table->integer('fare_paise')->nullable();  // money in paise (integers), never floats
             $table->timestamps();
         });
