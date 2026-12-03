@@ -1,0 +1,89 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Booking;
+use App\Models\Passenger;
+use App\Models\Seat;
+use Illuminate\Http\Request;
+
+class BookingController extends Controller
+{
+    private const FARE_PER_PASSENGER = 150000;
+
+    // POST /api/bookings
+    public function store(Request $request)
+    {
+        $user = $request->user();
+
+        if (!$user) {
+            return response()->json([
+                'error' => 'Unauthenticated'
+            ], 401);
+        }
+
+        $data = $request->validate([
+            'journey_id' => 'required|integer',
+            'passengers' => 'required|array|min:1|max:4',
+            'passengers.*.name' => 'required|string|max:60',
+            'passengers.*.age' => 'required|integer|min:1|max:120',
+        ]);
+
+        $passengers = $data['passengers'];
+        $count = count($passengers);
+
+        // Step 1: Find available seats
+        $seats = Seat::where('journey_id', $data['journey_id'])
+            ->where('quota', 'TQ')
+            ->where('status', 'AVAILABLE')
+            ->limit($count)
+            ->get();
+
+        if ($seats->count() < $count) {
+            return response()->json([
+                'error' => 'Not enough seats available'
+            ], 409);
+        }
+
+        // Step 2: Simulate some processing time
+        usleep(50000);
+
+        // Step 3: Create booking
+        $booking = Booking::create([
+            'pnr' => (string) random_int(1000000000, 9999999999),
+            'user_id' => $user->id,
+            'journey_id' => $data['journey_id'],
+            'status' => 'CONFIRMED',
+            'fare_paise' => self::FARE_PER_PASSENGER * $count,
+        ]);
+
+        // Step 4: Attach seats to booking
+        $booking->seats()->attach($seats->pluck('id'));
+
+        // Step 5: Mark seats as booked
+        Seat::whereIn('id', $seats->pluck('id'))
+            ->update([
+                'status' => 'BOOKED',
+                'booking_id' => $booking->id,
+            ]);
+
+        // Step 6: Save passengers
+        foreach ($passengers as $index => $passenger) {
+            Passenger::create([
+                'booking_id' => $booking->id,
+                'name' => $passenger['name'],
+                'age' => $passenger['age'],
+                'seat_id' => $seats[$index]->id,
+            ]);
+        }
+
+        return response()->json([
+            'pnr' => $booking->pnr,
+            'status' => $booking->status,
+            'berths' => $seats->map(
+                fn ($seat) => "{$seat->coach}-{$seat->berth}"
+            ),
+        ], 201);
+    }
+}
