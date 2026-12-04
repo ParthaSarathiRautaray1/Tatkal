@@ -82,8 +82,40 @@ class BookingController extends Controller
             'pnr' => $booking->pnr,
             'status' => $booking->status,
             'berths' => $seats->map(
-                fn ($seat) => "{$seat->coach}-{$seat->berth}"
+                fn($seat) => "{$seat->coach}-{$seat->berth}"
             ),
         ], 201);
+    }
+
+
+
+    public function show(string $pnr)
+    {
+        $booking = Booking::where('pnr', $pnr)
+
+            // nested relationship loading 1st load passengers then load the belonging seat to each passenger
+            ->with(['passengers.seat', 'journey.train'])
+            ->firstOrFail();
+
+        return response()->json([
+            'pnr'    => $booking->pnr,
+            'status' => $booking->status,
+
+            'train' => $booking->journey->train->train_no
+                . ' ' .
+                $booking->journey->train->name,
+
+            'date' => $booking->journey->journey_date->toDateString(),
+
+            'fare' => $booking->fare_paise / 100,
+
+            'passengers' => $booking->passengers->map(fn($p) => [
+                'name'  => $p->name,
+                'age'   => $p->age,
+                'berth' => $p->seat
+                    ? "{$p->seat->coach}-{$p->seat->berth} ({$p->seat->berth_type})"
+                    : null,
+            ]),
+        ]);
     }
 }
