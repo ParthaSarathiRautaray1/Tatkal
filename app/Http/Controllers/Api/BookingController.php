@@ -87,8 +87,6 @@ class BookingController extends Controller
         ], 201);
     }
 
-
-
     public function show(string $pnr)
     {
         $booking = Booking::where('pnr', $pnr)
@@ -117,5 +115,40 @@ class BookingController extends Controller
                     : null,
             ]),
         ]);
+    }
+
+
+    // PATCH /api/bookings/{pnr}/cancel
+
+    public function cancel(string $pnr)
+    {
+        // Step 1: Find booking
+        $booking = Booking::where('pnr', $pnr)->firstOrFail();
+
+        // Step 2: Check booking status
+        if ($booking->status === 'CANCELLED') {
+            return response()->json([
+                'error' => 'Booking is already cancelled'
+            ], 409);
+        }
+
+        // Step 3: Cancel booking
+        $booking->update([
+            'status' => 'CANCELLED'
+        ]);
+
+        // Step 4: Release booked seats
+        Seat::where('booking_id', $booking->id)
+            ->update([
+                'status' => 'AVAILABLE',
+                'booking_id' => null
+            ]);
+
+        // Step 5: Return response
+        return response()->json([
+            'message' => 'Booking cancelled successfully',
+            'pnr' => $booking->pnr,
+            'status' => $booking->status
+        ], 200);
     }
 }
