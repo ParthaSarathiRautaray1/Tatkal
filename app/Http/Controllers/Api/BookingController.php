@@ -82,8 +82,73 @@ class BookingController extends Controller
             'pnr' => $booking->pnr,
             'status' => $booking->status,
             'berths' => $seats->map(
-                fn ($seat) => "{$seat->coach}-{$seat->berth}"
+                fn($seat) => "{$seat->coach}-{$seat->berth}"
             ),
         ], 201);
+    }
+
+    public function show(string $pnr)
+    {
+        $booking = Booking::where('pnr', $pnr)
+
+            // nested relationship loading 1st load passengers then load the belonging seat to each passenger
+            ->with(['passengers.seat', 'journey.train'])
+            ->firstOrFail();
+
+        return response()->json([
+            'pnr'    => $booking->pnr,
+            'status' => $booking->status,
+
+            'train' => $booking->journey->train->train_no
+                . ' ' .
+                $booking->journey->train->name,
+
+            'date' => $booking->journey->journey_date->toDateString(),
+
+            'fare' => $booking->fare_paise / 100,
+
+            'passengers' => $booking->passengers->map(fn($p) => [
+                'name'  => $p->name,
+                'age'   => $p->age,
+                'berth' => $p->seat
+                    ? "{$p->seat->coach}-{$p->seat->berth} ({$p->seat->berth_type})"
+                    : null,
+            ]),
+        ]);
+    }
+
+
+    // PATCH /api/bookings/{pnr}/cancel
+
+    public function cancel(string $pnr)
+    {
+        // Step 1: Find booking
+        $booking = Booking::where('pnr', $pnr)->firstOrFail();
+
+        // Step 2: Check booking status
+        if ($booking->status === 'CANCELLED') {
+            return response()->json([
+                'error' => 'Booking is already cancelled'
+            ], 409);
+        }
+
+        // Step 3: Cancel booking
+        $booking->update([
+            'status' => 'CANCELLED'
+        ]);
+
+        // Step 4: Release booked seats
+        Seat::where('booking_id', $booking->id)
+            ->update([
+                'status' => 'AVAILABLE',
+                'booking_id' => null
+            ]);
+
+        // Step 5: Return response
+        return response()->json([
+            'message' => 'Booking cancelled successfully',
+            'pnr' => $booking->pnr,
+            'status' => $booking->status
+        ], 200);
     }
 }
