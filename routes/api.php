@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\BookingController;
+use App\Http\Controllers\Api\JourneyController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -9,8 +10,13 @@ Route::get('/user', function (Request $request) {
 })->middleware('auth:sanctum');
 
 Route::middleware('auth:sanctum')->group(function () {
+    // booking
     Route::post('/bookings', [BookingController::class, 'store']);
     Route::get('/bookings/{pnr}',[BookingController::class, 'show']);
     Route::patch('/bookings/{pnr}/cancel',[BookingController::class, 'cancel']);
-    
+
+    // journey
+    Route::get('/journeys', [JourneyController::class, 'index']);
+    Route::get('/journeys/{id}/availability', [JourneyController::class, 'availability']);
+
 });
