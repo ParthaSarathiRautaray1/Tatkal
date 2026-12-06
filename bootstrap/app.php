@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\AuthenticateTestUser;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -13,7 +14,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        //
+        // Dev-only X-Test-User login; must run before auth:sanctum.
+        $middleware->api(prepend: [AuthenticateTestUser::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
