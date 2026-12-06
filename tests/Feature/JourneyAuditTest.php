@@ -1,0 +1,85 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Booking;
+use App\Models\Journey;
+use App\Models\Passenger;
+use App\Models\Seat;
+use App\Models\Train;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class JourneyAuditTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_audit_shows_a_berth_sold_to_two_bookings(): void
+    {
+        $train = Train::create(['train_no' => '12001', 'name' => 'Express 1']);
+        $journey = Journey::create([
+            'train_id' => $train->id,
+            'journey_date' => '2026-12-07',
+            'tatkal_opens_at' => '2026-12-06 10:00:00',
+        ]);
+        $raceBerth = $this->makeSeat($journey, 1, 'BOOKED');
+        $cleanBerth = $this->makeSeat($journey, 2, 'BOOKED');
+        $this->makeSeat($journey, 3, 'AVAILABLE');
+
+        // The Run B race: two people get berth S1-1, one gets S1-2.
+        $asha = User::factory()->create(['name' => 'Asha']);
+        $ravi = User::factory()->create(['name' => 'Ravi']);
+        $this->book($asha, $journey, $raceBerth, '1111111111');
+        $this->book($ravi, $journey, $raceBerth, '2222222222');
+        $this->book($ravi, $journey, $cleanBerth, '3333333333');
+
+        $response = $this->actingAs($asha)->getJson("/api/journeys/{$journey->id}/audit");
+
+        $response->assertOk()
+            ->assertJsonPath('train', '12001 Express 1')
+            ->assertJsonPath('summary.tq_berths', 3)
+            ->assertJsonPath('summary.available', 1)
+            ->assertJsonPath('summary.confirmed_bookings', 3)
+            ->assertJsonPath('summary.berths_sold', 2)
+            ->assertJsonPath('summary.berths_sold_twice', 1)
+            ->assertJsonPath('summary.worst_times_sold', 2)
+            ->assertJsonPath('summary.passengers_without_own_berth', 1)
+            ->assertJsonPath('berths.0.berth', 'S1-1')
+            ->assertJsonPath('berths.0.times_sold', 2)
+            ->assertJsonPath('berths.0.bookings.0.pnr', '1111111111')
+            ->assertJsonPath('berths.0.bookings.1.user', 'Ravi')
+            ->assertJsonPath('berths.1.times_sold', 1)
+            ->assertJsonPath('berths.2.times_sold', 0);
+    }
+
+    public function test_audit_needs_a_login(): void
+    {
+        $this->getJson('/api/journeys/1/audit')->assertUnauthorized();
+    }
+
+    private function makeSeat(Journey $journey, int $berth, string $status): Seat
+    {
+        return Seat::create([
+            'journey_id' => $journey->id,
+            'coach' => 'S1',
+            'berth' => $berth,
+            'berth_type' => 'LB',
+            'quota' => 'TQ',
+            'status' => $status,
+        ]);
+    }
+
+    private function book(User $user, Journey $journey, Seat $seat, string $pnr): void
+    {
+        $booking = Booking::create([
+            'pnr' => $pnr,
+            'user_id' => $user->id,
+            'journey_id' => $journey->id,
+            'status' => 'CONFIRMED',
+            'fare_paise' => 150000,
+        ]);
+        $booking->seats()->attach($seat->id);
+        Passenger::create(['booking_id' => $booking->id, 'name' => $user->name, 'age' => 30, 'seat_id' => $seat->id]);
+    }
+}
