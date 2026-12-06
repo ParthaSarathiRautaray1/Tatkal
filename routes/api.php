@@ -29,5 +29,6 @@ Route::middleware('auth:sanctum')->group(function () {
     // journey
     Route::get('/journeys', [JourneyController::class, 'index']);
     Route::get('/journeys/{id}/availability', [JourneyController::class, 'availability']);
+    Route::get('/journeys/{id}/audit', [JourneyController::class, 'audit']);
 
 });
