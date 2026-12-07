@@ -37,20 +37,20 @@ class JourneyAuditTest extends TestCase
         $response = $this->actingAs($asha)->getJson("/api/v1/journeys/{$journey->id}/audit");
 
         $response->assertOk()
-            ->assertJsonPath('train', '12001 Express 1')
-            ->assertJsonPath('summary.tq_berths', 3)
-            ->assertJsonPath('summary.available', 1)
-            ->assertJsonPath('summary.confirmed_bookings', 3)
-            ->assertJsonPath('summary.berths_sold', 2)
-            ->assertJsonPath('summary.berths_sold_twice', 1)
-            ->assertJsonPath('summary.worst_times_sold', 2)
-            ->assertJsonPath('summary.passengers_without_own_berth', 1)
-            ->assertJsonPath('berths.0.berth', 'S1-1')
-            ->assertJsonPath('berths.0.times_sold', 2)
-            ->assertJsonPath('berths.0.bookings.0.pnr', '1111111111')
-            ->assertJsonPath('berths.0.bookings.1.user', 'Ravi')
-            ->assertJsonPath('berths.1.times_sold', 1)
-            ->assertJsonPath('berths.2.times_sold', 0);
+            ->assertJsonPath('data.train', '12001 Express 1')
+            ->assertJsonPath('data.summary.tq_berths', 3)
+            ->assertJsonPath('data.summary.available', 1)
+            ->assertJsonPath('data.summary.confirmed_bookings', 3)
+            ->assertJsonPath('data.summary.berths_sold', 2)
+            ->assertJsonPath('data.summary.berths_sold_twice', 1)
+            ->assertJsonPath('data.summary.worst_times_sold', 2)
+            ->assertJsonPath('data.summary.passengers_without_own_berth', 1)
+            ->assertJsonPath('data.berths.0.berth', 'S1-1')
+            ->assertJsonPath('data.berths.0.times_sold', 2)
+            ->assertJsonPath('data.berths.0.bookings.0.pnr', '1111111111')
+            ->assertJsonPath('data.berths.0.bookings.1.user', 'Ravi')
+            ->assertJsonPath('data.berths.1.times_sold', 1)
+            ->assertJsonPath('data.berths.2.times_sold', 0);
     }
 
     public function test_audit_needs_a_login(): void

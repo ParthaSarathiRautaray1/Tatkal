@@ -3,6 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\LoginRequest;
+use App\Http\Requests\RegisterRequest;
+use App\Http\Resources\UserResource;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,31 +21,19 @@ class AuthController extends Controller
     /**
      * POST /api/v1/register
      */
-    public function register(Request $request): JsonResponse
+    public function register(RegisterRequest $request): JsonResponse
     {
-        $data = $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => 'required|email|max:255|unique:users,email',
-            'password' => 'required|string|min:8|confirmed',   // needs password_confirmation too
-        ]);
+        $user = User::create($request->validated());           // the "hashed" cast hashes the password
 
-        $user = User::create($data);                            // the "hashed" cast hashes the password
-
-        return response()->json([
-            'user' => $this->userData($user),
-            'token' => $user->createToken('web')->plainTextToken,
-        ], 201);
+        return $this->tokenResponse($user, 201);
     }
 
     /**
      * POST /api/v1/login
      */
-    public function login(Request $request): JsonResponse
+    public function login(LoginRequest $request): JsonResponse
     {
-        $data = $request->validate([
-            'email' => 'required|email',
-            'password' => 'required|string',
-        ]);
+        $data = $request->validated();
 
         $user = User::where('email', $data['email'])->first();
 
@@ -52,10 +43,7 @@ class AuthController extends Controller
             ]);
         }
 
-        return response()->json([
-            'user' => $this->userData($user),
-            'token' => $user->createToken('web')->plainTextToken,
-        ]);
+        return $this->tokenResponse($user, 200);
     }
 
     /**
@@ -65,18 +53,19 @@ class AuthController extends Controller
     {
         $request->user()->currentAccessToken()->delete();
 
-        return response()->json(['message' => 'Logged out']);
+        return response()->json(['data' => ['message' => 'Logged out']]);
     }
 
     /**
-     * @return array{id: int, name: string, email: string}
+     * { "data": { "user": {...}, "token": "1|abc..." } }
      */
-    private function userData(User $user): array
+    private function tokenResponse(User $user, int $status): JsonResponse
     {
-        return [
-            'id' => $user->id,
-            'name' => $user->name,
-            'email' => $user->email,
-        ];
+        return response()->json([
+            'data' => [
+                'user' => UserResource::make($user),
+                'token' => $user->createToken('web')->plainTextToken,
+            ],
+        ], $status);
     }
 }

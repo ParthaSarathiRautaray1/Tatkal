@@ -20,8 +20,8 @@ class AuthTest extends TestCase
         ]);
 
         $response->assertCreated()
-            ->assertJsonPath('user.email', 'asha@example.com')
-            ->assertJsonStructure(['user' => ['id', 'name', 'email'], 'token']);
+            ->assertJsonPath('data.user.email', 'asha@example.com')
+            ->assertJsonStructure(['data' => ['user' => ['id', 'name', 'email'], 'token']]);
 
         $this->assertDatabaseHas('users', ['email' => 'asha@example.com']);
     }
@@ -35,7 +35,7 @@ class AuthTest extends TestCase
             'email' => 'asha@example.com',
             'password' => 'secret123',
             'password_confirmation' => 'secret123',
-        ])->assertUnprocessable()->assertJsonValidationErrors('email');
+        ])->assertUnprocessable()->assertJsonValidationErrors('email', 'error.fields');
     }
 
     public function test_a_user_can_log_in_and_use_the_token(): void
@@ -45,11 +45,11 @@ class AuthTest extends TestCase
         $token = $this->postJson('/api/v1/login', [
             'email' => 'asha@example.com',
             'password' => 'secret123',
-        ])->assertOk()->json('token');
+        ])->assertOk()->json('data.token');
 
         $this->withToken($token)->getJson('/api/v1/user')
             ->assertOk()
-            ->assertJsonPath('email', 'asha@example.com');
+            ->assertJsonPath('data.email', 'asha@example.com');
     }
 
     public function test_login_fails_with_a_wrong_password(): void
@@ -59,7 +59,7 @@ class AuthTest extends TestCase
         $this->postJson('/api/v1/login', [
             'email' => 'asha@example.com',
             'password' => 'wrong-password',
-        ])->assertUnprocessable()->assertJsonValidationErrors('email');
+        ])->assertUnprocessable()->assertJsonValidationErrors('email', 'error.fields');
     }
 
     public function test_logout_deletes_the_token(): void

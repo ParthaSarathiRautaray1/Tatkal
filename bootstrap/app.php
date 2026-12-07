@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\ApiError;
 use App\Http\Middleware\AuthenticateTestUser;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -20,5 +21,12 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
+        );
+
+        // Every API error (422, 401, 403, 404, 409, 500...) in one JSON shape. See App\Http\ApiError.
+        $exceptions->render(
+            fn (Throwable $exception, Request $request) => $request->is('api/*')
+                ? ApiError::fromException($exception)
+                : null,
         );
     })->create();

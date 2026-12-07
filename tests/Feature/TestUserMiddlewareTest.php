@@ -17,7 +17,7 @@ class TestUserMiddlewareTest extends TestCase
 
         $this->getJson('/api/v1/user', ['X-Test-User' => (string) $user->id])
             ->assertOk()
-            ->assertJsonPath('id', $user->id);
+            ->assertJsonPath('data.id', $user->id);
     }
 
     public function test_x_test_user_is_ignored_outside_local(): void

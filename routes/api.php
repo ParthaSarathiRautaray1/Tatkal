@@ -4,14 +4,11 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BookingController;
 use App\Http\Controllers\Api\JourneyController;
 use App\Http\Controllers\Api\TimeController;
+use App\Http\Resources\UserResource;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-/*
-| Version 1 of the API. Every URL starts with /api/v1/...
-| A breaking change later (new booking flow, queue tokens) goes in a v2 group
-| next to this one, so old clients and the k6 scripts keep working.
-*/
+
 Route::prefix('v1')->name('v1.')->group(function () {
 
     // server clock for the countdown page (public)
@@ -23,7 +20,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('/user', function (Request $request) {
-            return $request->user();
+            return UserResource::make($request->user());
         })->name('user');
 
         Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
@@ -36,7 +33,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         // journeys, and read-only views nested under one journey
         Route::get('/journeys', [JourneyController::class, 'index'])->name('journeys.index');
-        Route::get('/journeys/{id}/availability', [JourneyController::class, 'availability'])->name('journeys.availability');
-        Route::get('/journeys/{id}/audit', [JourneyController::class, 'audit'])->name('journeys.audit');
+        Route::get('/journeys/{id}/availability', [JourneyController::class, 'availability'])->whereNumber('id')->name('journeys.availability');
+        Route::get('/journeys/{id}/audit', [JourneyController::class, 'audit'])->whereNumber('id')->name('journeys.audit');
     });
 });
