@@ -33,7 +33,7 @@ class BookingApiTest extends TestCase
             ->assertJsonPath('total', 2);
     }
 
-    public function test_patch_with_cancelled_status_cancels_and_frees_the_berth(): void
+    public function test_cancel_cancels_and_frees_the_berth(): void
     {
         $journey = $this->makeJourney();
         $user = User::factory()->create();
@@ -48,25 +48,22 @@ class BookingApiTest extends TestCase
             'booking_id' => $booking->id,
         ]);
 
-        $this->actingAs($user)->patchJson('/api/v1/bookings/1111111111', ['status' => 'CANCELLED'])
+        $this->actingAs($user)->postJson('/api/v1/bookings/1111111111/cancel')
             ->assertOk()
             ->assertJsonPath('status', 'CANCELLED');
 
         $this->assertSame('CANCELLED', $booking->fresh()->status);
         $this->assertSame('AVAILABLE', $seat->fresh()->status);
 
-        $this->actingAs($user)->patchJson('/api/v1/bookings/1111111111', ['status' => 'CANCELLED'])
+        $this->actingAs($user)->postJson('/api/v1/bookings/1111111111/cancel')
             ->assertConflict();
     }
 
-    public function test_patch_rejects_a_status_other_than_cancelled(): void
+    public function test_cancelling_an_unknown_pnr_is_not_found(): void
     {
         $user = User::factory()->create();
-        $this->makeBooking($user, $this->makeJourney(), '1111111111');
 
-        $this->actingAs($user)->patchJson('/api/v1/bookings/1111111111', ['status' => 'CONFIRMED'])
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('status');
+        $this->actingAs($user)->postJson('/api/v1/bookings/9999999999/cancel')->assertNotFound();
     }
 
     public function test_old_unversioned_routes_are_gone(): void
@@ -74,7 +71,7 @@ class BookingApiTest extends TestCase
         $user = User::factory()->create();
 
         $this->actingAs($user)->getJson('/api/bookings')->assertNotFound();
-        $this->actingAs($user)->patchJson('/api/v1/bookings/1111111111/cancel')->assertNotFound();
+        $this->actingAs($user)->patchJson('/api/v1/bookings/1111111111/cancel')->assertMethodNotAllowed();
     }
 
     private function makeJourney(): Journey

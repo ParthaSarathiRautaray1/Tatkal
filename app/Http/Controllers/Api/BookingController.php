@@ -141,17 +141,13 @@ class BookingController extends Controller
     }
 
     /**
-     * PATCH /api/v1/bookings/{pnr} with {"status": "CANCELLED"}.
+     * POST /api/v1/bookings/{pnr}/cancel
      *
-     * Cancelling changes the booking's status; the booking itself stays (it is
-     * still a record with a PNR), so this is an update, not a DELETE.
+     * Cancelling is an action with side effects (berths go back to the quota),
+     * so it is a POST to an action URL, not a field edit with PATCH.
      */
-    public function update(Request $request, string $pnr)
+    public function cancel(string $pnr): JsonResponse
     {
-        $request->validate([
-            'status' => 'required|string|in:CANCELLED',
-        ]);
-
         // Step 1: Find booking
         $booking = Booking::where('pnr', $pnr)->firstOrFail();
 

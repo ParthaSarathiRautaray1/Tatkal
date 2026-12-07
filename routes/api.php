@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Route;
 | next to this one, so old clients and the k6 scripts keep working.
 */
 Route::prefix('v1')->name('v1.')->group(function () {
-    
+
     // server clock for the countdown page (public)
     Route::get('/time', TimeController::class)->name('time');
 
@@ -32,7 +32,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::get('/bookings', [BookingController::class, 'index'])->name('bookings.index');
         Route::post('/bookings', [BookingController::class, 'store'])->name('bookings.store');
         Route::get('/bookings/{pnr}', [BookingController::class, 'show'])->name('bookings.show');
-        Route::patch('/bookings/{pnr}', [BookingController::class, 'update'])->name('bookings.update');
+        Route::post('/bookings/{pnr}/cancel', [BookingController::class, 'cancel'])->name('bookings.cancel');
 
         // journeys, and read-only views nested under one journey
         Route::get('/journeys', [JourneyController::class, 'index'])->name('journeys.index');
