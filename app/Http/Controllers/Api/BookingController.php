@@ -3,33 +3,46 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\StoreBookingRequest;
+use App\Http\Resources\BookingResource;
 use App\Models\Booking;
 use App\Models\Passenger;
 use App\Models\Seat;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
+/**
+ * Validation lives in App\Http\Requests, the JSON shape in App\Http\Resources,
+ * and errors are thrown (abort / firstOrFail) and formatted by App\Http\ApiError.
+ */
 class BookingController extends Controller
 {
     private const FARE_PER_PASSENGER = 150000;
 
-    // POST /api/bookings
-    public function store(Request $request)
+    /**
+     * GET /api/v1/bookings: the logged-in user's own bookings, newest first, 20 a page.
+     */
+    public function index(Request $request): AnonymousResourceCollection
     {
-        $user = $request->user();
+        $bookings = Booking::where('user_id', $request->user()->id)
+            ->with('journey.train')
+            ->withCount('passengers')
+            ->latest('id')
+            ->paginate(20);
 
-        if (!$user) {
-            return response()->json([
-                'error' => 'Unauthenticated'
-            ], 401);
-        }
+        // collection => want to return multiple bookings
+        return BookingResource::collection($bookings);
+    }
 
-        $data = $request->validate([
-            'journey_id' => 'required|integer',
-            'passengers' => 'required|array|min:1|max:4',
-            'passengers.*.name' => 'required|string|max:60',
-            'passengers.*.age' => 'required|integer|min:1|max:120',
-        ]);
-
+    /**
+     * POST /api/v1/bookings
+     *
+     * Still the naive M01 version on purpose: find seats, wait, then mark them.
+     * Two requests can grab the same seats in between (fixed in a later station).
+     */
+    public function store(StoreBookingRequest $request): BookingResource
+    {
+        $data = $request->validated();
         $passengers = $data['passengers'];
         $count = count($passengers);
 
@@ -41,9 +54,7 @@ class BookingController extends Controller
             ->get();
 
         if ($seats->count() < $count) {
-            return response()->json([
-                'error' => 'Not enough seats available'
-            ], 409);
+            abort(409, 'Not enough Tatkal seats left for '.$count.' passenger(s).');
         }
 
         // Step 2: Simulate some processing time
@@ -52,7 +63,7 @@ class BookingController extends Controller
         // Step 3: Create booking
         $booking = Booking::create([
             'pnr' => (string) random_int(1000000000, 9999999999),
-            'user_id' => $user->id,
+            'user_id' => $request->user()->id,
             'journey_id' => $data['journey_id'],
             'status' => 'CONFIRMED',
             'fare_paise' => self::FARE_PER_PASSENGER * $count,
@@ -78,77 +89,53 @@ class BookingController extends Controller
             ]);
         }
 
-        return response()->json([
-            'pnr' => $booking->pnr,
-            'status' => $booking->status,
-            'berths' => $seats->map(
-                fn($seat) => "{$seat->coach}-{$seat->berth}"
-            ),
-        ], 201);
+        // A resource for a model that was just created is sent with 201 Created.
+        return BookingResource::make($booking->load(['journey.train', 'passengers.seat']));
     }
 
-    public function show(string $pnr)
+    /**
+     * GET /api/v1/bookings/{pnr}
+     */
+    public function show(string $pnr): BookingResource
     {
         $booking = Booking::where('pnr', $pnr)
-
-            // nested relationship loading 1st load passengers then load the belonging seat to each passenger
+            // nested relationship loading: load passengers, then each passenger's seat
             ->with(['passengers.seat', 'journey.train'])
             ->firstOrFail();
 
-        return response()->json([
-            'pnr'    => $booking->pnr,
-            'status' => $booking->status,
-
-            'train' => $booking->journey->train->train_no
-                . ' ' .
-                $booking->journey->train->name,
-
-            'date' => $booking->journey->journey_date->toDateString(),
-
-            'fare' => $booking->fare_paise / 100,
-
-            'passengers' => $booking->passengers->map(fn($p) => [
-                'name'  => $p->name,
-                'age'   => $p->age,
-                'berth' => $p->seat
-                    ? "{$p->seat->coach}-{$p->seat->berth} ({$p->seat->berth_type})"
-                    : null,
-            ]),
-        ]);
+        return BookingResource::make($booking);
     }
 
-
-    // PATCH /api/bookings/{pnr}/cancel
-
-    public function cancel(string $pnr)
+    /**
+     * POST /api/v1/bookings/{pnr}/cancel
+     *
+     * Cancelling is an action with side effects (berths go back to the quota),
+     * so it is a POST to an action URL, not a field edit with PATCH.
+     */
+    public function cancel(string $pnr): BookingResource
     {
         // Step 1: Find booking
         $booking = Booking::where('pnr', $pnr)->firstOrFail();
 
         // Step 2: Check booking status
         if ($booking->status === 'CANCELLED') {
-            return response()->json([
-                'error' => 'Booking is already cancelled'
-            ], 409);
+            abort(409, 'Booking '.$pnr.' is already cancelled.');
         }
 
         // Step 3: Cancel booking
         $booking->update([
-            'status' => 'CANCELLED'
+            'status' => 'CANCELLED',
         ]);
 
         // Step 4: Release booked seats
         Seat::where('booking_id', $booking->id)
             ->update([
                 'status' => 'AVAILABLE',
-                'booking_id' => null
+                'booking_id' => null,
             ]);
 
-        // Step 5: Return response
-        return response()->json([
-            'message' => 'Booking cancelled successfully',
-            'pnr' => $booking->pnr,
-            'status' => $booking->status
-        ], 200);
+        // Step 5: Return the updated booking
+        // make => want to return one booking
+        return BookingResource::make($booking->load(['journey.train', 'passengers.seat']));
     }
 }

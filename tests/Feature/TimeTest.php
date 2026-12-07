@@ -11,13 +11,13 @@ class TimeTest extends TestCase
     {
         Carbon::setTestNow(Carbon::parse('2026-12-06 04:30:00', 'UTC'));
 
-        $this->getJson('/api/time')
+        $this->getJson('/api/v1/time')
             ->assertOk()
-            ->assertExactJson([
+            ->assertExactJson(['data' => [
                 'epoch_ms' => 1796531400000,
                 'utc' => '2026-12-06T04:30:00+00:00',
                 'ist' => '2026-12-06T10:00:00+05:30',
-            ]);
+            ]]);
 
         Carbon::setTestNow();
     }

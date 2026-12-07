@@ -3,51 +3,51 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\SearchJourneysRequest;
+use App\Http\Resources\JourneyResource;
 use App\Models\Journey;
 use App\Models\Seat;
-use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\DB;
 
 class JourneyController extends Controller
 {
-    // GET /api/journeys
-    public function index(Request $request)
+    /**
+     * GET /api/v1/journeys?date=2026-12-08 (date is optional, defaults to tomorrow)
+     */
+    public function index(SearchJourneysRequest $request): AnonymousResourceCollection
     {
-        $date = $request->query('date', now()->addDay()->toDateString());
-
         $journeys = Journey::with('train')
-            ->whereDate('journey_date', $date)
+            ->whereDate('journey_date', $request->journeyDate())
             ->limit(50)
             ->get();
 
-        return $journeys->map(function ($journey) {
-            return [
-                'journey_id' => $journey->id,
-                'train' => $journey->train->train_no.' '.$journey->train->name,
-                'tatkal_opens_at' => $journey->tatkal_opens_at->toIso8601String(),
-            ];
-        });
+        return JourneyResource::collection($journeys);
     }
 
-    //  GET /api/journeys/{id}/availability
-
-    public function availability(int $id)
+    /**
+     * GET /api/v1/journeys/{id}/availability
+     */
+    public function availability(int $id): JsonResource
     {
-        $availableSeats = Seat::where('journey_id', $id)
+        $journey = Journey::findOrFail($id); // 404 for a journey that does not exist
+
+        $availableSeats = Seat::where('journey_id', $journey->id)
             ->where('quota', 'TQ')
             ->where('status', 'AVAILABLE')
             ->count();
 
-        return [
-            'journey_id' => $id,
+        return JsonResource::make([
+            'journey_id' => $journey->id,
             'tatkal_available' => $availableSeats,
-        ];
+        ]);
     }
 
-
-    // GET /api/journeys/{id}/audit
-
-    public function audit(int $id): array
+    /**
+     * GET /api/v1/journeys/{id}/audit: every TQ berth and how many confirmed bookings hold it.
+     */
+    public function audit(int $id): JsonResource
     {
         $journey = Journey::with('train')->findOrFail($id);
 
@@ -88,7 +88,7 @@ class JourneyController extends Controller
         $confirmedBookings = $sales->flatten(1)->pluck('pnr')->unique()->count();
         $berthsSold = $berths->where('times_sold', '>', 0)->count();
 
-        return [
+        return JsonResource::make([
             'journey_id' => $journey->id,
             'train' => $journey->train->train_no.' '.$journey->train->name,
             'journey_date' => $journey->journey_date->toDateString(),
@@ -102,6 +102,6 @@ class JourneyController extends Controller
                 'passengers_without_own_berth' => $berths->sum('times_sold') - $berthsSold,
             ],
             'berths' => $berths->values(),
-        ];
+        ]);
     }
 }

@@ -1,4 +1,4 @@
-// loadtest/rush.js: the 10:00 Tatkal rush against POST /api/bookings
+// loadtest/rush.js: the 10:00 Tatkal rush against POST /api/v1/bookings
 //
 // Run A (single worker):   php artisan serve            then:  k6 run loadtest/rush.js
 // Run B (parallel server): k6 run -e BASE=http://<parallel-server> loadtest/rush.js
@@ -44,7 +44,7 @@ export default function () {
     passengers: [{ name: `P${userId}`, age: 30 }],
   });
 
-  const res = http.post(`${BASE}/api/bookings`, body, {
+  const res = http.post(`${BASE}/api/v1/bookings`, body, {
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',

@@ -15,10 +15,10 @@ class TimeController extends Controller
     {
         $now = now();
 
-        return response()->json([
+        return response()->json(['data' => [
             'epoch_ms' => $now->getTimestampMs(),
             'utc' => $now->copy()->utc()->toIso8601String(),
             'ist' => $now->copy()->setTimezone('Asia/Kolkata')->toIso8601String(),
-        ]);
+        ]]);
     }
 }
