@@ -7,28 +7,36 @@ use App\Http\Controllers\Api\TimeController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/user', function (Request $request) {
-    return $request->user();
-})->middleware('auth:sanctum');
+/*
+| Version 1 of the API. Every URL starts with /api/v1/...
+| A breaking change later (new booking flow, queue tokens) goes in a v2 group
+| next to this one, so old clients and the k6 scripts keep working.
+*/
+Route::prefix('v1')->name('v1.')->group(function () {
+    
+    // server clock for the countdown page (public)
+    Route::get('/time', TimeController::class)->name('time');
 
-// server clock for the countdown page (public)
-Route::get('/time', TimeController::class);
+    // auth (public: no token needed yet)
+    Route::post('/register', [AuthController::class, 'register'])->name('register');
+    Route::post('/login', [AuthController::class, 'login'])->name('login');
 
-// auth (public: no token needed yet)
-Route::post('/register', [AuthController::class, 'register']);
-Route::post('/login', [AuthController::class, 'login']);
+    Route::middleware('auth:sanctum')->group(function () {
+        Route::get('/user', function (Request $request) {
+            return $request->user();
+        })->name('user');
 
-Route::middleware('auth:sanctum')->group(function () {
-    Route::post('/logout', [AuthController::class, 'logout']);
+        Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
-    // booking
-    Route::post('/bookings', [BookingController::class, 'store']);
-    Route::get('/bookings/{pnr}', [BookingController::class, 'show']);
-    Route::patch('/bookings/{pnr}/cancel', [BookingController::class, 'cancel']);
+        // bookings
+        Route::get('/bookings', [BookingController::class, 'index'])->name('bookings.index');
+        Route::post('/bookings', [BookingController::class, 'store'])->name('bookings.store');
+        Route::get('/bookings/{pnr}', [BookingController::class, 'show'])->name('bookings.show');
+        Route::patch('/bookings/{pnr}', [BookingController::class, 'update'])->name('bookings.update');
 
-    // journey
-    Route::get('/journeys', [JourneyController::class, 'index']);
-    Route::get('/journeys/{id}/availability', [JourneyController::class, 'availability']);
-    Route::get('/journeys/{id}/audit', [JourneyController::class, 'audit']);
-
+        // journeys, and read-only views nested under one journey
+        Route::get('/journeys', [JourneyController::class, 'index'])->name('journeys.index');
+        Route::get('/journeys/{id}/availability', [JourneyController::class, 'availability'])->name('journeys.availability');
+        Route::get('/journeys/{id}/audit', [JourneyController::class, 'audit'])->name('journeys.audit');
+    });
 });

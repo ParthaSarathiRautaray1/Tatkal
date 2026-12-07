@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 
 class JourneyController extends Controller
 {
-    // GET /api/journeys
+    // GET /api/v1/journeys
     public function index(Request $request)
     {
         $date = $request->query('date', now()->addDay()->toDateString());
@@ -29,7 +29,7 @@ class JourneyController extends Controller
         });
     }
 
-    //  GET /api/journeys/{id}/availability
+    //  GET /api/v1/journeys/{id}/availability
 
     public function availability(int $id)
     {
@@ -44,8 +44,7 @@ class JourneyController extends Controller
         ];
     }
 
-
-    // GET /api/journeys/{id}/audit
+    // GET /api/v1/journeys/{id}/audit
 
     public function audit(int $id): array
     {

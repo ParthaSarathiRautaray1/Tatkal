@@ -16,7 +16,7 @@ use Illuminate\Validation\ValidationException;
 class AuthController extends Controller
 {
     /**
-     * POST /api/register
+     * POST /api/v1/register
      */
     public function register(Request $request): JsonResponse
     {
@@ -35,7 +35,7 @@ class AuthController extends Controller
     }
 
     /**
-     * POST /api/login
+     * POST /api/v1/login
      */
     public function login(Request $request): JsonResponse
     {
@@ -59,7 +59,7 @@ class AuthController extends Controller
     }
 
     /**
-     * POST /api/logout  (deletes only the token used for this request)
+     * POST /api/v1/logout  (deletes only the token used for this request)
      */
     public function logout(Request $request): JsonResponse
     {

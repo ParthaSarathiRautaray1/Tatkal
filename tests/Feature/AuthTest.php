@@ -12,7 +12,7 @@ class AuthTest extends TestCase
 
     public function test_a_user_can_register_and_gets_a_token(): void
     {
-        $response = $this->postJson('/api/register', [
+        $response = $this->postJson('/api/v1/register', [
             'name' => 'Asha',
             'email' => 'asha@example.com',
             'password' => 'secret123',
@@ -30,7 +30,7 @@ class AuthTest extends TestCase
     {
         User::factory()->create(['email' => 'asha@example.com']);
 
-        $this->postJson('/api/register', [
+        $this->postJson('/api/v1/register', [
             'name' => 'Asha',
             'email' => 'asha@example.com',
             'password' => 'secret123',
@@ -42,12 +42,12 @@ class AuthTest extends TestCase
     {
         User::factory()->create(['email' => 'asha@example.com', 'password' => 'secret123']);
 
-        $token = $this->postJson('/api/login', [
+        $token = $this->postJson('/api/v1/login', [
             'email' => 'asha@example.com',
             'password' => 'secret123',
         ])->assertOk()->json('token');
 
-        $this->withToken($token)->getJson('/api/user')
+        $this->withToken($token)->getJson('/api/v1/user')
             ->assertOk()
             ->assertJsonPath('email', 'asha@example.com');
     }
@@ -56,7 +56,7 @@ class AuthTest extends TestCase
     {
         User::factory()->create(['email' => 'asha@example.com', 'password' => 'secret123']);
 
-        $this->postJson('/api/login', [
+        $this->postJson('/api/v1/login', [
             'email' => 'asha@example.com',
             'password' => 'wrong-password',
         ])->assertUnprocessable()->assertJsonValidationErrors('email');
@@ -67,7 +67,7 @@ class AuthTest extends TestCase
         $user = User::factory()->create();
         $token = $user->createToken('web')->plainTextToken;
 
-        $this->withToken($token)->postJson('/api/logout')->assertOk();
+        $this->withToken($token)->postJson('/api/v1/logout')->assertOk();
 
         $this->assertDatabaseCount('personal_access_tokens', 0);
     }

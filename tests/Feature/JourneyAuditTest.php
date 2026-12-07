@@ -34,7 +34,7 @@ class JourneyAuditTest extends TestCase
         $this->book($ravi, $journey, $raceBerth, '2222222222');
         $this->book($ravi, $journey, $cleanBerth, '3333333333');
 
-        $response = $this->actingAs($asha)->getJson("/api/journeys/{$journey->id}/audit");
+        $response = $this->actingAs($asha)->getJson("/api/v1/journeys/{$journey->id}/audit");
 
         $response->assertOk()
             ->assertJsonPath('train', '12001 Express 1')
@@ -55,7 +55,7 @@ class JourneyAuditTest extends TestCase
 
     public function test_audit_needs_a_login(): void
     {
-        $this->getJson('/api/journeys/1/audit')->assertUnauthorized();
+        $this->getJson('/api/v1/journeys/1/audit')->assertUnauthorized();
     }
 
     private function makeSeat(Journey $journey, int $berth, string $status): Seat

@@ -15,7 +15,7 @@ class TestUserMiddlewareTest extends TestCase
         $this->app['env'] = 'local';
         $user = User::factory()->create();
 
-        $this->getJson('/api/user', ['X-Test-User' => (string) $user->id])
+        $this->getJson('/api/v1/user', ['X-Test-User' => (string) $user->id])
             ->assertOk()
             ->assertJsonPath('id', $user->id);
     }
@@ -25,7 +25,7 @@ class TestUserMiddlewareTest extends TestCase
         $this->app['env'] = 'production';
         $user = User::factory()->create();
 
-        $this->getJson('/api/user', ['X-Test-User' => (string) $user->id])
+        $this->getJson('/api/v1/user', ['X-Test-User' => (string) $user->id])
             ->assertUnauthorized();
     }
 
@@ -33,7 +33,7 @@ class TestUserMiddlewareTest extends TestCase
     {
         $this->app['env'] = 'local';
 
-        $this->getJson('/api/user', ['X-Test-User' => '999999'])->assertUnauthorized();
-        $this->getJson('/api/user', ['X-Test-User' => 'abc'])->assertUnauthorized();
+        $this->getJson('/api/v1/user', ['X-Test-User' => '999999'])->assertUnauthorized();
+        $this->getJson('/api/v1/user', ['X-Test-User' => 'abc'])->assertUnauthorized();
     }
 }

@@ -6,20 +6,43 @@ use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use App\Models\Passenger;
 use App\Models\Seat;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class BookingController extends Controller
 {
     private const FARE_PER_PASSENGER = 150000;
 
-    // POST /api/bookings
+    /**
+     * GET /api/v1/bookings: the logged-in user's own bookings, newest first, 20 a page.
+     */
+    public function index(Request $request): JsonResponse
+    {
+        $bookings = Booking::where('user_id', $request->user()->id)
+            ->with('journey.train')
+            ->withCount('passengers')
+            ->latest('id')
+            ->paginate(20)
+            ->through(fn (Booking $booking) => [
+                'pnr' => $booking->pnr,
+                'status' => $booking->status,
+                'train' => $booking->journey->train->train_no.' '.$booking->journey->train->name,
+                'date' => $booking->journey->journey_date->toDateString(),
+                'passengers' => $booking->passengers_count,
+                'fare' => $booking->fare_paise / 100,
+            ]);
+
+        return response()->json($bookings);
+    }
+
+    // POST /api/v1/bookings
     public function store(Request $request)
     {
         $user = $request->user();
 
-        if (!$user) {
+        if (! $user) {
             return response()->json([
-                'error' => 'Unauthenticated'
+                'error' => 'Unauthenticated',
             ], 401);
         }
 
@@ -42,7 +65,7 @@ class BookingController extends Controller
 
         if ($seats->count() < $count) {
             return response()->json([
-                'error' => 'Not enough seats available'
+                'error' => 'Not enough seats available',
             ], 409);
         }
 
@@ -82,7 +105,7 @@ class BookingController extends Controller
             'pnr' => $booking->pnr,
             'status' => $booking->status,
             'berths' => $seats->map(
-                fn($seat) => "{$seat->coach}-{$seat->berth}"
+                fn ($seat) => "{$seat->coach}-{$seat->berth}"
             ),
         ], 201);
     }
@@ -96,20 +119,20 @@ class BookingController extends Controller
             ->firstOrFail();
 
         return response()->json([
-            'pnr'    => $booking->pnr,
+            'pnr' => $booking->pnr,
             'status' => $booking->status,
 
             'train' => $booking->journey->train->train_no
-                . ' ' .
+                .' '.
                 $booking->journey->train->name,
 
             'date' => $booking->journey->journey_date->toDateString(),
 
             'fare' => $booking->fare_paise / 100,
 
-            'passengers' => $booking->passengers->map(fn($p) => [
-                'name'  => $p->name,
-                'age'   => $p->age,
+            'passengers' => $booking->passengers->map(fn ($p) => [
+                'name' => $p->name,
+                'age' => $p->age,
                 'berth' => $p->seat
                     ? "{$p->seat->coach}-{$p->seat->berth} ({$p->seat->berth_type})"
                     : null,
@@ -117,38 +140,45 @@ class BookingController extends Controller
         ]);
     }
 
-
-    // PATCH /api/bookings/{pnr}/cancel
-
-    public function cancel(string $pnr)
+    /**
+     * PATCH /api/v1/bookings/{pnr} with {"status": "CANCELLED"}.
+     *
+     * Cancelling changes the booking's status; the booking itself stays (it is
+     * still a record with a PNR), so this is an update, not a DELETE.
+     */
+    public function update(Request $request, string $pnr)
     {
+        $request->validate([
+            'status' => 'required|string|in:CANCELLED',
+        ]);
+
         // Step 1: Find booking
         $booking = Booking::where('pnr', $pnr)->firstOrFail();
 
         // Step 2: Check booking status
         if ($booking->status === 'CANCELLED') {
             return response()->json([
-                'error' => 'Booking is already cancelled'
+                'error' => 'Booking is already cancelled',
             ], 409);
         }
 
         // Step 3: Cancel booking
         $booking->update([
-            'status' => 'CANCELLED'
+            'status' => 'CANCELLED',
         ]);
 
         // Step 4: Release booked seats
         Seat::where('booking_id', $booking->id)
             ->update([
                 'status' => 'AVAILABLE',
-                'booking_id' => null
+                'booking_id' => null,
             ]);
 
         // Step 5: Return response
         return response()->json([
             'message' => 'Booking cancelled successfully',
             'pnr' => $booking->pnr,
-            'status' => $booking->status
+            'status' => $booking->status,
         ], 200);
     }
 }
