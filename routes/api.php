@@ -8,15 +8,16 @@ use App\Http\Resources\UserResource;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-
 Route::prefix('v1')->name('v1.')->group(function () {
 
     // server clock for the countdown page (public)
     Route::get('/time', TimeController::class)->name('time');
 
-    // auth (public: no token needed yet)
-    Route::post('/register', [AuthController::class, 'register'])->name('register');
-    Route::post('/login', [AuthController::class, 'login'])->name('login');
+    // auth (public: no token needed yet); throttled against password guessing
+    Route::middleware('throttle:auth')->group(function () {
+        Route::post('/register', [AuthController::class, 'register'])->name('register');
+        Route::post('/login', [AuthController::class, 'login'])->name('login');
+    });
 
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('/user', function (Request $request) {
@@ -27,7 +28,8 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         // bookings
         Route::get('/bookings', [BookingController::class, 'index'])->name('bookings.index');
-        Route::post('/bookings', [BookingController::class, 'store'])->name('bookings.store');
+        // throttle first (retries count as attempts), then the Idempotency-Key check
+        Route::post('/bookings', [BookingController::class, 'store'])->middleware(['throttle:bookings', 'idempotent'])->name('bookings.store');
         Route::get('/bookings/{pnr}', [BookingController::class, 'show'])->name('bookings.show');
         Route::post('/bookings/{pnr}/cancel', [BookingController::class, 'cancel'])->name('bookings.cancel');
 

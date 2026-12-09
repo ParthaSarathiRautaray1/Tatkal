@@ -9,6 +9,8 @@ use App\Models\Seat;
 use App\Models\Train;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 class BookingApiTest extends TestCase
@@ -22,7 +24,7 @@ class BookingApiTest extends TestCase
         $this->makeSeat($journey, 2);
         $user = User::factory()->create();
 
-        $response = $this->actingAs($user)->postJson('/api/v1/bookings', [
+        $response = $this->book($user, [
             'journey_id' => $journey->id,
             'passengers' => [
                 ['name' => 'Asha', 'age' => 30, 'berth_preference' => 'lb'],
@@ -53,7 +55,7 @@ class BookingApiTest extends TestCase
         $this->makeSeat($journey, 1);
         $user = User::factory()->create();
 
-        $this->actingAs($user)->postJson('/api/v1/bookings', [
+        $this->book($user, [
             'journey_id' => $journey->id,
             'passengers' => [['name' => 'Asha', 'age' => 30], ['name' => 'Ravi', 'age' => 34]],
         ])
@@ -71,7 +73,7 @@ class BookingApiTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $this->actingAs($user)->postJson('/api/v1/bookings', [
+        $this->book($user, [
             'journey_id' => 999,
             'passengers' => [
                 ['name' => '', 'age' => 3, 'berth_preference' => 'XX'],
@@ -92,11 +94,11 @@ class BookingApiTest extends TestCase
         $user = User::factory()->create();
         $five = array_fill(0, 5, ['name' => 'Asha', 'age' => 30]);
 
-        $this->actingAs($user)->postJson('/api/v1/bookings', ['journey_id' => $journey->id, 'passengers' => $five])
+        $this->book($user, ['journey_id' => $journey->id, 'passengers' => $five])
             ->assertUnprocessable()
             ->assertJsonPath('error.fields.passengers.0', 'A Tatkal ticket can have at most 4 passengers.');
 
-        $this->actingAs($user)->postJson('/api/v1/bookings', ['journey_id' => $journey->id, 'passengers' => []])
+        $this->book($user, ['journey_id' => $journey->id, 'passengers' => []])
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['passengers'], 'error.fields');
     }
@@ -194,6 +196,93 @@ class BookingApiTest extends TestCase
             ->assertJsonPath('error.code', 'not_found');
     }
 
+    public function test_show_someone_elses_booking_is_404_like_an_unknown_pnr(): void
+    {
+        $journey = $this->makeJourney();
+        $owner = User::factory()->create();
+        $stranger = User::factory()->create();
+        $this->makeBooking($owner, $journey, '1111111111');
+
+        // 404, not 403: a stranger must not learn that this PNR exists.
+        $this->actingAs($stranger)->getJson('/api/v1/bookings/1111111111')
+            ->assertNotFound()
+            ->assertExactJson(['error' => [
+                'status' => 404,
+                'code' => 'not_found',
+                'message' => 'Booking not found.',
+            ]]);
+    }
+
+    public function test_cancel_someone_elses_booking_is_404_and_changes_nothing(): void
+    {
+        $journey = $this->makeJourney();
+        $owner = User::factory()->create();
+        $stranger = User::factory()->create();
+        $booking = $this->makeBooking($owner, $journey, '1111111111');
+        $seat = $this->makeSeat($journey, 1, $booking);
+
+        $this->actingAs($stranger)->postJson('/api/v1/bookings/1111111111/cancel')
+            ->assertNotFound()
+            ->assertExactJson(['error' => [
+                'status' => 404,
+                'code' => 'not_found',
+                'message' => 'Booking not found.',
+            ]]);
+
+        $this->assertSame('CONFIRMED', $booking->fresh()->status);
+        $this->assertSame('BOOKED', $seat->fresh()->status);
+    }
+
+    public function test_cancel_someone_elses_cancelled_booking_is_still_404_not_409(): void
+    {
+        $journey = $this->makeJourney();
+        $owner = User::factory()->create();
+        $stranger = User::factory()->create();
+        $booking = $this->makeBooking($owner, $journey, '1111111111');
+        $booking->update(['status' => 'CANCELLED']);
+
+        // A 409 "already cancelled" would leak the ticket's state to a stranger.
+        $this->actingAs($stranger)->postJson('/api/v1/bookings/1111111111/cancel')
+            ->assertNotFound()
+            ->assertJsonPath('error.message', 'Booking not found.');
+    }
+
+    public function test_store_is_rate_limited_per_user_with_429(): void
+    {
+        config(['tatkal.booking_rate_limit_per_minute' => 2]);
+        $journey = $this->makeJourney();
+        $asha = User::factory()->create();
+        $ravi = User::factory()->create();
+        $body = ['journey_id' => $journey->id, 'passengers' => [['name' => 'Asha', 'age' => 30]]];
+
+        // No seats were made, so these are 409s, but they still count as attempts.
+        $this->book($asha, $body)->assertConflict();
+        $this->book($asha, $body)->assertConflict();
+
+        $this->book($asha, $body)
+            ->assertTooManyRequests()
+            ->assertHeader('Retry-After')
+            ->assertHeader('X-RateLimit-Limit', 2)
+            ->assertJsonPath('error.status', 429)
+            ->assertJsonPath('error.code', 'too_many_requests')
+            ->assertJsonPath('error.message', fn (string $message) => str_starts_with($message, 'Too many booking attempts.'));
+
+        // The limit is per user: Ravi is not blocked by Asha's attempts.
+        $this->book($ravi, $body)->assertConflict();
+    }
+
+    public function test_store_rate_limit_can_be_switched_off_for_load_tests(): void
+    {
+        config(['tatkal.booking_rate_limit_per_minute' => 0]);
+        $journey = $this->makeJourney();
+        $user = User::factory()->create();
+        $body = ['journey_id' => $journey->id, 'passengers' => [['name' => 'Asha', 'age' => 30]]];
+
+        for ($attempt = 1; $attempt <= 15; $attempt++) {
+            $this->book($user, $body)->assertConflict();
+        }
+    }
+
     public function test_old_unversioned_routes_are_gone(): void
     {
         $user = User::factory()->create();
@@ -205,6 +294,18 @@ class BookingApiTest extends TestCase
         $this->actingAs($user)->patchJson('/api/v1/bookings/1111111111/cancel')
             ->assertMethodNotAllowed()
             ->assertJsonPath('error.code', 'method_not_allowed');
+    }
+
+    /**
+     * POST /api/v1/bookings as a fresh booking attempt: a new Idempotency-Key every call.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    private function book(User $user, array $body): TestResponse
+    {
+        return $this->actingAs($user)
+            ->withHeader('Idempotency-Key', (string) Str::uuid())
+            ->postJson('/api/v1/bookings', $body);
     }
 
     private function makeJourney(): Journey

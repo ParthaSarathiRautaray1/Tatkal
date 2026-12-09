@@ -5,6 +5,13 @@
 //
 // Each virtual user pretends to be a different seeded user via the dev-only
 // X-Test-User header (step 01.5), so no tokens are needed. Works only with APP_ENV=local.
+//
+// POST /bookings is rate limited per user (step 02.5, default 10/min). Random users
+// average ~6 requests a minute here, so a few get 429. To measure only the seat race,
+// start the server with TATKAL_BOOKING_RATE_LIMIT=0 in .env (then php artisan config:clear).
+//
+// POST /bookings needs an Idempotency-Key header (step 02.7). Every iteration here is
+// a NEW booking attempt, so each one sends a new key (VU number + iteration number).
 import http from 'k6/http';
 import { check } from 'k6';
 
@@ -33,8 +40,8 @@ const BASE = __ENV.BASE || 'http://127.0.0.1:8000';
 const JOURNEY_ID = Number(__ENV.JOURNEY || 1); // journey 1 = the hot train
 const USERS = 5000;                            // users seeded by TatkalSeeder
 
-// 409 "sold out" is a correct answer, not a failure.
-http.setResponseCallback(http.expectedStatuses(201, 409));
+// 409 "sold out" and 429 "slow down" are correct answers, not failures.
+http.setResponseCallback(http.expectedStatuses(201, 409, 429));
 
 export default function () {
   const userId = Math.floor(Math.random() * USERS) + 1;
@@ -49,6 +56,7 @@ export default function () {
       'Content-Type': 'application/json',
       Accept: 'application/json',
       'X-Test-User': String(userId),
+      'Idempotency-Key': `rush-${Date.now()}-${__VU}-${__ITER}`,
     },
     timeout: '10s', // a user who waits 10 s has given up
   });
@@ -56,6 +64,7 @@ export default function () {
   check(res, {
     'booked (201)': (r) => r.status === 201,
     'sold out (409)': (r) => r.status === 409,
-    'answered (201 or 409)': (r) => r.status === 201 || r.status === 409,
+    'rate limited (429)': (r) => r.status === 429,
+    'answered (201, 409 or 429)': (r) => [201, 409, 429].includes(r.status),
   });
 }

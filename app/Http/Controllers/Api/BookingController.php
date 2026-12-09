@@ -10,10 +10,13 @@ use App\Models\Passenger;
 use App\Models\Seat;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 /**
  * Validation lives in App\Http\Requests, the JSON shape in App\Http\Resources,
- * and errors are thrown (abort / firstOrFail) and formatted by App\Http\ApiError.
+ * who may touch a booking in App\Policies\BookingPolicy, and errors are thrown
+ * (abort / firstOrFail / Gate::authorize) and formatted by App\Http\ApiError.
  */
 class BookingController extends Controller
 {
@@ -36,9 +39,6 @@ class BookingController extends Controller
 
     /**
      * POST /api/v1/bookings
-     *
-     * Still the naive M01 version on purpose: find seats, wait, then mark them.
-     * Two requests can grab the same seats in between (fixed in a later station).
      */
     public function store(StoreBookingRequest $request): BookingResource
     {
@@ -46,48 +46,52 @@ class BookingController extends Controller
         $passengers = $data['passengers'];
         $count = count($passengers);
 
-        // Step 1: Find available seats
-        $seats = Seat::where('journey_id', $data['journey_id'])
-            ->where('quota', 'TQ')
-            ->where('status', 'AVAILABLE')
-            ->limit($count)
-            ->get();
+        $booking = DB::transaction(function () use ($request, $data, $passengers, $count): Booking {
+            // Step 1: Find available seats
+            $seats = Seat::where('journey_id', $data['journey_id'])
+                ->where('quota', 'TQ')
+                ->where('status', 'AVAILABLE')
+                ->limit($count)
+                ->get();
 
-        if ($seats->count() < $count) {
-            abort(409, 'Not enough Tatkal seats left for '.$count.' passenger(s).');
-        }
+            if ($seats->count() < $count) {
+                abort(409, 'Not enough Tatkal seats left for '.$count.' passenger(s).');
+            }
 
-        // Step 2: Simulate some processing time
-        usleep(50000);
+            // Step 2: Simulate some processing time
+            usleep(50000);
 
-        // Step 3: Create booking
-        $booking = Booking::create([
-            'pnr' => (string) random_int(1000000000, 9999999999),
-            'user_id' => $request->user()->id,
-            'journey_id' => $data['journey_id'],
-            'status' => 'CONFIRMED',
-            'fare_paise' => self::FARE_PER_PASSENGER * $count,
-        ]);
-
-        // Step 4: Attach seats to booking
-        $booking->seats()->attach($seats->pluck('id'));
-
-        // Step 5: Mark seats as booked
-        Seat::whereIn('id', $seats->pluck('id'))
-            ->update([
-                'status' => 'BOOKED',
-                'booking_id' => $booking->id,
+            // Step 3: Create booking
+            $booking = Booking::create([
+                'pnr' => (string) random_int(1000000000, 9999999999),
+                'user_id' => $request->user()->id,
+                'journey_id' => $data['journey_id'],
+                'status' => 'CONFIRMED',
+                'fare_paise' => self::FARE_PER_PASSENGER * $count,
             ]);
 
-        // Step 6: Save passengers
-        foreach ($passengers as $index => $passenger) {
-            Passenger::create([
-                'booking_id' => $booking->id,
-                'name' => $passenger['name'],
-                'age' => $passenger['age'],
-                'seat_id' => $seats[$index]->id,
-            ]);
-        }
+            // Step 4: Attach seats to booking
+            $booking->seats()->attach($seats->pluck('id'));
+
+            // Step 5: Mark seats as booked
+            Seat::whereIn('id', $seats->pluck('id'))
+                ->update([
+                    'status' => 'BOOKED',
+                    'booking_id' => $booking->id,
+                ]);
+
+            // Step 6: Save passengers
+            foreach ($passengers as $index => $passenger) {
+                Passenger::create([
+                    'booking_id' => $booking->id,
+                    'name' => $passenger['name'],
+                    'age' => $passenger['age'],
+                    'seat_id' => $seats[$index]->id,
+                ]);
+            }
+
+            return $booking;
+        });
 
         // A resource for a model that was just created is sent with 201 Created.
         return BookingResource::make($booking->load(['journey.train', 'passengers.seat']));
@@ -103,6 +107,9 @@ class BookingController extends Controller
             ->with(['passengers.seat', 'journey.train'])
             ->firstOrFail();
 
+        // Someone else's PNR gets the same 404 as an unknown one (see BookingPolicy).
+        Gate::authorize('view', $booking);
+
         return BookingResource::make($booking);
     }
 
@@ -117,24 +124,28 @@ class BookingController extends Controller
         // Step 1: Find booking
         $booking = Booking::where('pnr', $pnr)->firstOrFail();
 
-        // Step 2: Check booking status
+        // Step 2: Only the owner may cancel; checked before the status, so a stranger
+        // cannot even learn whether someone else's ticket is already cancelled.
+        Gate::authorize('cancel', $booking);
+
+        // Step 3: Check booking status
         if ($booking->status === 'CANCELLED') {
             abort(409, 'Booking '.$pnr.' is already cancelled.');
         }
 
-        // Step 3: Cancel booking
+        // Step 4: Cancel booking
         $booking->update([
             'status' => 'CANCELLED',
         ]);
 
-        // Step 4: Release booked seats
+        // Step 5: Release booked seats
         Seat::where('booking_id', $booking->id)
             ->update([
                 'status' => 'AVAILABLE',
                 'booking_id' => null,
             ]);
 
-        // Step 5: Return the updated booking
+        // Step 6: Return the updated booking
         // make => want to return one booking
         return BookingResource::make($booking->load(['journey.train', 'passengers.seat']));
     }
