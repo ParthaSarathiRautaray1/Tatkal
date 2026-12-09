@@ -9,6 +9,8 @@ use App\Models\Seat;
 use App\Models\Train;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 class BookingApiTest extends TestCase
@@ -22,7 +24,7 @@ class BookingApiTest extends TestCase
         $this->makeSeat($journey, 2);
         $user = User::factory()->create();
 
-        $response = $this->actingAs($user)->postJson('/api/v1/bookings', [
+        $response = $this->book($user, [
             'journey_id' => $journey->id,
             'passengers' => [
                 ['name' => 'Asha', 'age' => 30, 'berth_preference' => 'lb'],
@@ -53,7 +55,7 @@ class BookingApiTest extends TestCase
         $this->makeSeat($journey, 1);
         $user = User::factory()->create();
 
-        $this->actingAs($user)->postJson('/api/v1/bookings', [
+        $this->book($user, [
             'journey_id' => $journey->id,
             'passengers' => [['name' => 'Asha', 'age' => 30], ['name' => 'Ravi', 'age' => 34]],
         ])
@@ -71,7 +73,7 @@ class BookingApiTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $this->actingAs($user)->postJson('/api/v1/bookings', [
+        $this->book($user, [
             'journey_id' => 999,
             'passengers' => [
                 ['name' => '', 'age' => 3, 'berth_preference' => 'XX'],
@@ -92,11 +94,11 @@ class BookingApiTest extends TestCase
         $user = User::factory()->create();
         $five = array_fill(0, 5, ['name' => 'Asha', 'age' => 30]);
 
-        $this->actingAs($user)->postJson('/api/v1/bookings', ['journey_id' => $journey->id, 'passengers' => $five])
+        $this->book($user, ['journey_id' => $journey->id, 'passengers' => $five])
             ->assertUnprocessable()
             ->assertJsonPath('error.fields.passengers.0', 'A Tatkal ticket can have at most 4 passengers.');
 
-        $this->actingAs($user)->postJson('/api/v1/bookings', ['journey_id' => $journey->id, 'passengers' => []])
+        $this->book($user, ['journey_id' => $journey->id, 'passengers' => []])
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['passengers'], 'error.fields');
     }
@@ -254,10 +256,10 @@ class BookingApiTest extends TestCase
         $body = ['journey_id' => $journey->id, 'passengers' => [['name' => 'Asha', 'age' => 30]]];
 
         // No seats were made, so these are 409s, but they still count as attempts.
-        $this->actingAs($asha)->postJson('/api/v1/bookings', $body)->assertConflict();
-        $this->actingAs($asha)->postJson('/api/v1/bookings', $body)->assertConflict();
+        $this->book($asha, $body)->assertConflict();
+        $this->book($asha, $body)->assertConflict();
 
-        $this->actingAs($asha)->postJson('/api/v1/bookings', $body)
+        $this->book($asha, $body)
             ->assertTooManyRequests()
             ->assertHeader('Retry-After')
             ->assertHeader('X-RateLimit-Limit', 2)
@@ -266,7 +268,7 @@ class BookingApiTest extends TestCase
             ->assertJsonPath('error.message', fn (string $message) => str_starts_with($message, 'Too many booking attempts.'));
 
         // The limit is per user: Ravi is not blocked by Asha's attempts.
-        $this->actingAs($ravi)->postJson('/api/v1/bookings', $body)->assertConflict();
+        $this->book($ravi, $body)->assertConflict();
     }
 
     public function test_store_rate_limit_can_be_switched_off_for_load_tests(): void
@@ -277,7 +279,7 @@ class BookingApiTest extends TestCase
         $body = ['journey_id' => $journey->id, 'passengers' => [['name' => 'Asha', 'age' => 30]]];
 
         for ($attempt = 1; $attempt <= 15; $attempt++) {
-            $this->actingAs($user)->postJson('/api/v1/bookings', $body)->assertConflict();
+            $this->book($user, $body)->assertConflict();
         }
     }
 
@@ -292,6 +294,18 @@ class BookingApiTest extends TestCase
         $this->actingAs($user)->patchJson('/api/v1/bookings/1111111111/cancel')
             ->assertMethodNotAllowed()
             ->assertJsonPath('error.code', 'method_not_allowed');
+    }
+
+    /**
+     * POST /api/v1/bookings as a fresh booking attempt: a new Idempotency-Key every call.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    private function book(User $user, array $body): TestResponse
+    {
+        return $this->actingAs($user)
+            ->withHeader('Idempotency-Key', (string) Str::uuid())
+            ->postJson('/api/v1/bookings', $body);
     }
 
     private function makeJourney(): Journey

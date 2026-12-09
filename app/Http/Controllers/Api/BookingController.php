@@ -10,6 +10,7 @@ use App\Models\Passenger;
 use App\Models\Seat;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 /**
@@ -38,9 +39,6 @@ class BookingController extends Controller
 
     /**
      * POST /api/v1/bookings
-     *
-     * Still the naive M01 version on purpose: find seats, wait, then mark them.
-     * Two requests can grab the same seats in between (fixed in a later station).
      */
     public function store(StoreBookingRequest $request): BookingResource
     {
@@ -48,48 +46,52 @@ class BookingController extends Controller
         $passengers = $data['passengers'];
         $count = count($passengers);
 
-        // Step 1: Find available seats
-        $seats = Seat::where('journey_id', $data['journey_id'])
-            ->where('quota', 'TQ')
-            ->where('status', 'AVAILABLE')
-            ->limit($count)
-            ->get();
+        $booking = DB::transaction(function () use ($request, $data, $passengers, $count): Booking {
+            // Step 1: Find available seats
+            $seats = Seat::where('journey_id', $data['journey_id'])
+                ->where('quota', 'TQ')
+                ->where('status', 'AVAILABLE')
+                ->limit($count)
+                ->get();
 
-        if ($seats->count() < $count) {
-            abort(409, 'Not enough Tatkal seats left for '.$count.' passenger(s).');
-        }
+            if ($seats->count() < $count) {
+                abort(409, 'Not enough Tatkal seats left for '.$count.' passenger(s).');
+            }
 
-        // Step 2: Simulate some processing time
-        usleep(50000);
+            // Step 2: Simulate some processing time
+            usleep(50000);
 
-        // Step 3: Create booking
-        $booking = Booking::create([
-            'pnr' => (string) random_int(1000000000, 9999999999),
-            'user_id' => $request->user()->id,
-            'journey_id' => $data['journey_id'],
-            'status' => 'CONFIRMED',
-            'fare_paise' => self::FARE_PER_PASSENGER * $count,
-        ]);
-
-        // Step 4: Attach seats to booking
-        $booking->seats()->attach($seats->pluck('id'));
-
-        // Step 5: Mark seats as booked
-        Seat::whereIn('id', $seats->pluck('id'))
-            ->update([
-                'status' => 'BOOKED',
-                'booking_id' => $booking->id,
+            // Step 3: Create booking
+            $booking = Booking::create([
+                'pnr' => (string) random_int(1000000000, 9999999999),
+                'user_id' => $request->user()->id,
+                'journey_id' => $data['journey_id'],
+                'status' => 'CONFIRMED',
+                'fare_paise' => self::FARE_PER_PASSENGER * $count,
             ]);
 
-        // Step 6: Save passengers
-        foreach ($passengers as $index => $passenger) {
-            Passenger::create([
-                'booking_id' => $booking->id,
-                'name' => $passenger['name'],
-                'age' => $passenger['age'],
-                'seat_id' => $seats[$index]->id,
-            ]);
-        }
+            // Step 4: Attach seats to booking
+            $booking->seats()->attach($seats->pluck('id'));
+
+            // Step 5: Mark seats as booked
+            Seat::whereIn('id', $seats->pluck('id'))
+                ->update([
+                    'status' => 'BOOKED',
+                    'booking_id' => $booking->id,
+                ]);
+
+            // Step 6: Save passengers
+            foreach ($passengers as $index => $passenger) {
+                Passenger::create([
+                    'booking_id' => $booking->id,
+                    'name' => $passenger['name'],
+                    'age' => $passenger['age'],
+                    'seat_id' => $seats[$index]->id,
+                ]);
+            }
+
+            return $booking;
+        });
 
         // A resource for a model that was just created is sent with 201 Created.
         return BookingResource::make($booking->load(['journey.train', 'passengers.seat']));

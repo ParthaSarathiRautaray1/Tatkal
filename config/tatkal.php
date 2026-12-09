@@ -26,4 +26,21 @@ return [
 
     'auth_rate_limit_per_minute' => (int) env('TATKAL_AUTH_RATE_LIMIT', 5),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Idempotency keys (POST /api/v1/bookings)
+    |--------------------------------------------------------------------------
+    |
+    | ttl_hours: how long a key is remembered. A retry with the same key inside
+    | this window gets the saved response instead of a second booking.
+    |
+    | stale_after_seconds: a key still PROCESSING after this long is treated as
+    | left behind by a crashed request, and the next retry may take it over.
+    |
+    */
+
+    'idempotency_key_ttl_hours' => (int) env('TATKAL_IDEMPOTENCY_TTL_HOURS', 24),
+
+    'idempotency_stale_after_seconds' => (int) env('TATKAL_IDEMPOTENCY_STALE_AFTER', 60),
+
 ];

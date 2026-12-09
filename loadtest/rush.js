@@ -9,6 +9,9 @@
 // POST /bookings is rate limited per user (step 02.5, default 10/min). Random users
 // average ~6 requests a minute here, so a few get 429. To measure only the seat race,
 // start the server with TATKAL_BOOKING_RATE_LIMIT=0 in .env (then php artisan config:clear).
+//
+// POST /bookings needs an Idempotency-Key header (step 02.7). Every iteration here is
+// a NEW booking attempt, so each one sends a new key (VU number + iteration number).
 import http from 'k6/http';
 import { check } from 'k6';
 
@@ -53,6 +56,7 @@ export default function () {
       'Content-Type': 'application/json',
       Accept: 'application/json',
       'X-Test-User': String(userId),
+      'Idempotency-Key': `rush-${Date.now()}-${__VU}-${__ITER}`,
     },
     timeout: '10s', // a user who waits 10 s has given up
   });

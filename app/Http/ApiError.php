@@ -66,12 +66,13 @@ class ApiError
     /**
      * @param  array<string, array<int, string>>|null  $fields  validation messages per field (422 only)
      * @param  array<string, string>  $headers
+     * @param  string|null  $code  a more specific code than the status gives, e.g. "idempotency_key_in_progress"
      */
-    public static function response(int $status, string $message, ?array $fields = null, array $headers = []): JsonResponse
+    public static function response(int $status, string $message, ?array $fields = null, array $headers = [], ?string $code = null): JsonResponse
     {
         $error = [
             'status' => $status,
-            'code' => self::CODES[$status] ?? ($status >= 500 ? 'server_error' : 'error'),
+            'code' => $code ?? self::CODES[$status] ?? ($status >= 500 ? 'server_error' : 'error'),
             'message' => $message,
         ];
 
