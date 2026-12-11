@@ -38,6 +38,41 @@ class AuthTest extends TestCase
         ])->assertUnprocessable()->assertJsonValidationErrors('email', 'error.fields');
     }
 
+    public function test_register_validates_every_field(): void
+    {
+        $this->postJson('/api/v1/register', [
+            'name' => '',
+            'email' => 'not-an-email',
+            'password' => 'short',
+            'password_confirmation' => 'different',
+        ])
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'validation_failed')
+            ->assertJsonValidationErrors(['name', 'email', 'password'], 'error.fields');
+
+        $this->assertDatabaseCount('users', 0);
+    }
+
+    public function test_login_needs_an_email_and_a_password(): void
+    {
+        $this->postJson('/api/v1/login', [])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['email', 'password'], 'error.fields');
+    }
+
+    public function test_a_logged_out_token_no_longer_works(): void
+    {
+        $user = User::factory()->create();
+        $token = $user->createToken('web')->plainTextToken;
+
+        $this->withToken($token)->postJson('/api/v1/logout')->assertOk();
+        $this->app['auth']->forgetGuards(); // a fresh request, as the next HTTP call would be
+
+        $this->withToken($token)->getJson('/api/v1/user')
+            ->assertUnauthorized()
+            ->assertJsonPath('error.code', 'unauthenticated');
+    }
+
     public function test_a_user_can_log_in_and_use_the_token(): void
     {
         User::factory()->create(['email' => 'asha@example.com', 'password' => 'secret123']);

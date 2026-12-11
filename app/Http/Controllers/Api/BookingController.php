@@ -3,12 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ListBookingsRequest;
 use App\Http\Requests\StoreBookingRequest;
 use App\Http\Resources\BookingResource;
 use App\Models\Booking;
 use App\Models\Passenger;
 use App\Models\Seat;
-use Illuminate\Http\Request;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -23,15 +24,19 @@ class BookingController extends Controller
     private const FARE_PER_PASSENGER = 150000;
 
     /**
-     * GET /api/v1/bookings: the logged-in user's own bookings, newest first, 20 a page.
+     * GET /api/v1/bookings: the logged-in user's own bookings, newest first.
+     * Optional filters status and journey_id; cursor pagination (?cursor=, ?per_page=, see ListBookingsRequest).
      */
-    public function index(Request $request): AnonymousResourceCollection
+    public function index(ListBookingsRequest $request): AnonymousResourceCollection
     {
         $bookings = Booking::where('user_id', $request->user()->id)
+            ->when($request->validated('status'), fn (Builder $query, string $status) => $query->where('status', $status))
+            ->when($request->validated('journey_id'), fn (Builder $query, int|string $journeyId) => $query->where('journey_id', $journeyId))
             ->with('journey.train')
             ->withCount('passengers')
-            ->latest('id')
-            ->paginate(20);
+            ->orderByDesc('id')
+            ->cursorPaginate($request->perPage())
+            ->withQueryString();
 
         // collection => want to return multiple bookings
         return BookingResource::collection($bookings);
