@@ -7,6 +7,7 @@ use App\Http\Requests\SearchJourneysRequest;
 use App\Http\Resources\JourneyResource;
 use App\Models\Journey;
 use App\Models\Seat;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\DB;
@@ -15,13 +16,27 @@ class JourneyController extends Controller
 {
     /**
      * GET /api/v1/journeys?date=2026-12-08 (date is optional, defaults to tomorrow)
+     * Optional filters train_no and q; page pagination (?page=, ?per_page=, see SearchJourneysRequest).
      */
     public function index(SearchJourneysRequest $request): AnonymousResourceCollection
     {
+        $date = $request->journeyDate();
+
+        // a range, not whereDate(): DATE(journey_date) = ? cannot use the index
         $journeys = Journey::with('train')
-            ->whereDate('journey_date', $request->journeyDate())
-            ->limit(50)
-            ->get();
+            ->whereBetween('journey_date', [$date, $date.' 23:59:59'])
+            ->when($request->validated('train_no'), function (Builder $query, string $trainNo): void {
+                $query->whereHas('train', fn (Builder $train) => $train->where('train_no', $trainNo));
+            })
+            ->when($request->validated('q'), function (Builder $query, string $search): void {
+                // grouped, so the OR stays inside "this journey's train"
+                $query->whereHas('train', fn (Builder $train) => $train->where(fn (Builder $match) => $match
+                    ->where('name', 'like', '%'.$search.'%')
+                    ->orWhere('train_no', 'like', $search.'%')));
+            })
+            ->orderBy('train_id')
+            ->paginate($request->perPage())
+            ->withQueryString();
 
         return JourneyResource::collection($journeys);
     }

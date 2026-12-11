@@ -130,8 +130,79 @@ class BookingApiTest extends TestCase
             ->assertJsonPath('data.0.journey.date', '2026-12-07')
             ->assertJsonPath('data.0.passenger_count', 0)
             ->assertJsonMissingPath('data.0.passengers')
-            ->assertJsonPath('meta.total', 2)
-            ->assertJsonPath('meta.last_page', 1);
+            ->assertJsonPath('meta.per_page', 20)
+            ->assertJsonPath('meta.next_cursor', null)
+            ->assertJsonPath('meta.prev_cursor', null)
+            ->assertJsonMissingPath('meta.total');
+    }
+
+    public function test_bookings_index_walks_pages_with_a_cursor_without_skipping_new_bookings(): void
+    {
+        $journey = $this->makeJourney();
+        $asha = User::factory()->create();
+        foreach (['1111111111', '2222222222', '3333333333'] as $pnr) {
+            $this->makeBooking($asha, $journey, $pnr);
+        }
+
+        $firstPage = $this->actingAs($asha)->getJson('/api/v1/bookings?per_page=2')
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.pnr', '3333333333')
+            ->assertJsonPath('data.1.pnr', '2222222222');
+
+        $nextCursor = $firstPage->json('meta.next_cursor');
+        $this->assertNotNull($nextCursor);
+        $this->assertStringContainsString('per_page=2', $firstPage->json('links.next'));
+
+        // a booking made while the user reads page 1 must not push an old row onto page 2 twice
+        $this->makeBooking($asha, $journey, '4444444444');
+
+        $this->actingAs($asha)->getJson('/api/v1/bookings?per_page=2&cursor='.$nextCursor)
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.pnr', '1111111111')
+            ->assertJsonPath('meta.next_cursor', null);
+    }
+
+    public function test_bookings_index_filters_by_status_and_journey(): void
+    {
+        $journey = $this->makeJourney();
+        $otherJourney = Journey::create([
+            'train_id' => $journey->train_id,
+            'journey_date' => '2026-12-08',
+            'tatkal_opens_at' => '2026-12-07 10:00:00',
+        ]);
+        $asha = User::factory()->create();
+        $this->makeBooking($asha, $journey, '1111111111');
+        $this->makeBooking($asha, $journey, '2222222222')->update(['status' => 'CANCELLED']);
+        $this->makeBooking($asha, $otherJourney, '3333333333');
+
+        $this->actingAs($asha)->getJson('/api/v1/bookings?status=CANCELLED')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.pnr', '2222222222');
+
+        $this->actingAs($asha)->getJson('/api/v1/bookings?status=CONFIRMED&journey_id='.$journey->id)
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.pnr', '1111111111');
+    }
+
+    public function test_bookings_index_rejects_bad_filter_and_paging_values(): void
+    {
+        $this->actingAs(User::factory()->create())
+            ->getJson('/api/v1/bookings?status=PENDING&journey_id=abc&per_page=500')
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'validation_failed')
+            ->assertJsonValidationErrors(['status', 'journey_id', 'per_page'], 'error.fields')
+            ->assertJsonPath('error.fields.status.0', 'The status must be one of: CONFIRMED, CANCELLED.');
+    }
+
+    public function test_bookings_index_needs_a_login(): void
+    {
+        $this->getJson('/api/v1/bookings')
+            ->assertUnauthorized()
+            ->assertJsonPath('error.code', 'unauthenticated');
     }
 
     public function test_show_returns_the_ticket_with_passengers_and_berths(): void

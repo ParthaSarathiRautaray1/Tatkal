@@ -73,7 +73,8 @@ class EnsureIdempotency
         // if catch found duplicate entry then we retrive the respective users details and its key
         $existing = IdempotencyKey::where('user_id', $userId)->where('key', $key)->first();
 
-        // The holder released it between our insert and this read: ask for a retry.
+
+        // if the request failed inside booking controller then db roll back delete the idempotency db row with its key so it show null
         if ($existing === null) {
             return $this->inProgress();
         }
@@ -160,6 +161,7 @@ class EnsureIdempotency
             throw $exception;
         }
 
+        // after try successfully return from booking controller with its response and store as $respose
         if ($this->shouldRemember($response)) {
             $claim->update([
                 'status' => IdempotencyKey::COMPLETED,
