@@ -63,7 +63,7 @@ class BookingController extends Controller
                 abort(409, 'Not enough Tatkal seats left for '.$count.' passenger(s).');
             }
 
-            // Step 2: Simulate some processing time
+            // Step 2: Simulate some processing time before claiming the seats
             usleep(50000);
 
             // Step 3: Create booking
@@ -75,15 +75,22 @@ class BookingController extends Controller
                 'fare_paise' => self::FARE_PER_PASSENGER * $count,
             ]);
 
-            // Step 4: Attach seats to booking
-            $booking->seats()->attach($seats->pluck('id'));
-
-            // Step 5: Mark seats as booked
-            Seat::whereIn('id', $seats->pluck('id'))
+            // Step 4: Claim only seats that are still available.
+            // If another request claimed one first, the count will be too small.
+            // claimedSeats stores number bcoz sql query return the number of row affect later we match with count to get appropriate bookings 
+            $claimedSeats = Seat::whereIn('id', $seats->pluck('id'))
+                ->where('status', 'AVAILABLE')
                 ->update([
                     'status' => 'BOOKED',
                     'booking_id' => $booking->id,
                 ]);
+
+            if ($claimedSeats !== $count) {
+                abort(409, 'Not enough Tatkal seats left for '.$count.' passenger(s).');
+            }
+
+            // Step 5: Attach the seats after this request has claimed all of them.
+            $booking->seats()->attach($seats->pluck('id'));
 
             // Step 6: Save passengers
             foreach ($passengers as $index => $passenger) {
