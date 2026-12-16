@@ -8,6 +8,8 @@ use App\Models\Seat;
 use App\Models\Train;
 use App\Models\User;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\Grammars\SQLiteGrammar;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -21,8 +23,9 @@ use Tests\TestCase;
  *
  * PHPUnit runs one request at a time, so the Run B race is replayed by letting a rival
  * take the berth right after POST /bookings has read it as AVAILABLE and before it claims it.
- * The rival shares the test's database connection, so a 409 rolls the rival's rows back too;
- * only the loser's answer and leftovers are checked here. Real parallel load is loadtest/rush.js.
+ * Since 03.4 the row lock stops that rival on MySQL; here it stands in for a missing lock, so the
+ * safety nets behind it stay tested. The rival shares the test's database connection, so a 409
+ * rolls the rival's rows back too; only the loser's answer and leftovers are checked here. Real parallel load is loadtest/rush.js.
  */
 class SeatRaceTest extends TestCase
 {
@@ -64,6 +67,35 @@ class SeatRaceTest extends TestCase
         $this->assertNothingLeftBehind($loser);
         Exceptions::assertNothingReported();
         $this->assertDatabaseHas('seats', ['journey_id' => $journey->id, 'berth' => 1, 'status' => 'AVAILABLE', 'booking_id' => null]);
+    }
+
+    /**
+     * SQLite has no row locks and drops FOR UPDATE from the SQL, so this grammar leaves a comment
+     * in its place. It proves the lock is asked for; the waiting itself needs MySQL and parallel requests.
+     */
+    public function test_the_free_berths_are_locked_while_they_are_read(): void
+    {
+        $journey = $this->makeJourney();
+        $this->makeSeat($journey, 1);
+        $connection = DB::connection();
+        $connection->setQueryGrammar(new class($connection) extends SQLiteGrammar
+        {
+            protected function compileLock(Builder $query, $value): string
+            {
+                return $value === true ? '/* for update */' : '';
+            }
+        });
+        $freeBerthReads = [];
+        DB::listen(function (QueryExecuted $query) use (&$freeBerthReads): void {
+            if ($this->isFreeBerthRead($query)) {
+                $freeBerthReads[] = $query->sql;
+            }
+        });
+
+        $this->book(User::factory()->create(), $journey, 1)->assertCreated();
+
+        $this->assertCount(1, $freeBerthReads);
+        $this->assertStringEndsWith('/* for update */', $freeBerthReads[0]);
     }
 
     public function test_more_buyers_than_berths_sells_each_berth_exactly_once(): void
@@ -138,11 +170,7 @@ class SeatRaceTest extends TestCase
         $rival = User::factory()->create();
 
         DB::listen(function (QueryExecuted $query) use ($journey, $berth, $rival): void {
-            $isFreeBerthRead = str_starts_with($query->sql, 'select')
-                && str_contains($query->sql, 'seats')
-                && in_array('AVAILABLE', $query->bindings, true);
-
-            if ($this->hasRivalBooked || ! $isFreeBerthRead) {
+            if ($this->hasRivalBooked || ! $this->isFreeBerthRead($query)) {
                 return;
             }
 
@@ -157,6 +185,13 @@ class SeatRaceTest extends TestCase
             $berth->update(['status' => 'BOOKED', 'booking_id' => $booking->id]);
             $booking->seats()->attach($berth->id);
         });
+    }
+
+    private function isFreeBerthRead(QueryExecuted $query): bool
+    {
+        return str_starts_with($query->sql, 'select')
+            && str_contains($query->sql, 'seats')
+            && in_array('AVAILABLE', $query->bindings, true);
     }
 
     private function assertNoBerthSoldTwice(Journey $journey): TestResponse

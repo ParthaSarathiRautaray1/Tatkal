@@ -53,11 +53,14 @@ class BookingController extends Controller
         $count = count($passengers);
 
         $booking = DB::transaction(function () use ($request, $data, $passengers, $count): Booking {
-            // Step 1: Find available seats
+            // Step 1: Find available seats and lock them (SELECT ... FOR UPDATE).
+            // A rival asking for the same berths waits here until this transaction ends,
+            // then sees them as BOOKED and gets the next free ones.
             $seats = Seat::where('journey_id', $data['journey_id'])
                 ->where('quota', 'TQ')
                 ->where('status', 'AVAILABLE')
                 ->limit($count)
+                ->lockForUpdate()
                 ->get();
 
             if ($seats->count() < $count) {
@@ -77,7 +80,7 @@ class BookingController extends Controller
             ]);
 
             // Step 4: Claim only seats that are still available.
-            // If another request claimed one first, the count will be too small.
+            // The lock in step 1 should make a lost claim impossible; this check stays as a safety net.
             // claimedSeats stores number bcoz sql query return the number of row affect later we match with count to get appropriate bookings
             $claimedSeats = Seat::whereIn('id', $seats->pluck('id'))
                 ->where('status', 'AVAILABLE')
