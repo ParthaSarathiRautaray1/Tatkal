@@ -10,6 +10,7 @@ use App\Models\Booking;
 use App\Models\Passenger;
 use App\Models\Seat;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -77,7 +78,7 @@ class BookingController extends Controller
 
             // Step 4: Claim only seats that are still available.
             // If another request claimed one first, the count will be too small.
-            // claimedSeats stores number bcoz sql query return the number of row affect later we match with count to get appropriate bookings 
+            // claimedSeats stores number bcoz sql query return the number of row affect later we match with count to get appropriate bookings
             $claimedSeats = Seat::whereIn('id', $seats->pluck('id'))
                 ->where('status', 'AVAILABLE')
                 ->update([
@@ -90,7 +91,13 @@ class BookingController extends Controller
             }
 
             // Step 5: Attach the seats after this request has claimed all of them.
-            $booking->seats()->attach($seats->pluck('id'));
+            // Safety net: booking_seats.seat_id is unique, so the database refuses a berth someone
+            try {
+                $booking->seats()->attach($seats->pluck('id'));
+            } catch (UniqueConstraintViolationException $exception) {
+                report($exception);
+                abort(409, 'One of these berths was just sold to someone else.');
+            }
 
             // Step 6: Save passengers
             foreach ($passengers as $index => $passenger) {
@@ -145,17 +152,22 @@ class BookingController extends Controller
             abort(409, 'Booking '.$pnr.' is already cancelled.');
         }
 
-        // Step 4: Cancel booking
-        $booking->update([
-            'status' => 'CANCELLED',
-        ]);
-
-        // Step 5: Release booked seats
-        Seat::where('booking_id', $booking->id)
-            ->update([
-                'status' => 'AVAILABLE',
-                'booking_id' => null,
+        // All or nothing: a berth must never be AVAILABLE while booking_seats still holds it.
+        DB::transaction(function () use ($booking): void {
+            // Step 4: Cancel booking
+            $booking->update([
+                'status' => 'CANCELLED',
             ]);
+
+            // deletes all pivot records belonging to booking 501.
+            $booking->seats()->detach();
+
+            Seat::where('booking_id', $booking->id)
+                ->update([
+                    'status' => 'AVAILABLE',
+                    'booking_id' => null,
+                ]);
+        });
 
         // Step 6: Return the updated booking
         // make => want to return one booking

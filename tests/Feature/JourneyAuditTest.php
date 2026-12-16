@@ -8,7 +8,9 @@ use App\Models\Passenger;
 use App\Models\Seat;
 use App\Models\Train;
 use App\Models\User;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 class JourneyAuditTest extends TestCase
@@ -49,6 +51,9 @@ class JourneyAuditTest extends TestCase
         $raceBerth = $this->makeSeat($journey, 1, 'BOOKED');
         $cleanBerth = $this->makeSeat($journey, 2, 'BOOKED');
         $this->makeSeat($journey, 3, 'AVAILABLE');
+
+        // The database refuses this since 03.3, so drop the rule to rebuild the old Run B data.
+        Schema::table('booking_seats', fn (Blueprint $table) => $table->dropUnique(['seat_id']));
 
         // The Run B race: two people get berth S1-1, one gets S1-2.
         $asha = User::factory()->create(['name' => 'Asha']);
