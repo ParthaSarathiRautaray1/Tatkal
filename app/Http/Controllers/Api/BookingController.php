@@ -173,10 +173,18 @@ class BookingController extends Controller
 
         // All or nothing: a berth must never be AVAILABLE while booking_seats still holds it.
         DB::transaction(function () use ($booking): void {
-            // Step 4: Cancel booking
-            $booking->update([
-                'status' => 'CANCELLED',
-            ]);
+            // Step 4: Cancel booking, but only if it is still the version we read above (optimistic locking).
+            // No row is locked while we check; 0 rows updated means another request changed it first.
+            $updatedRows = Booking::whereKey($booking->id)
+                ->where('version', $booking->version)
+                ->update([
+                    'status' => 'CANCELLED',
+                    'version' => $booking->version + 1,
+                ]);
+
+            if ($updatedRows === 0) {
+                abort(409, 'Booking '.$booking->pnr.' was just changed by another request. Reload it and try again.');
+            }
 
             // deletes all pivot records belonging to booking 501.
             $booking->seats()->detach();
@@ -188,8 +196,9 @@ class BookingController extends Controller
                 ]);
         });
 
-        // Step 6: Return the updated booking
+        // Step 6: Return the updated booking. The update above went straight to the database,
+        // so $booking still holds the old status until it is refreshed.
         // make => want to return one booking
-        return BookingResource::make($booking->load(['journey.train', 'passengers.seat']));
+        return BookingResource::make($booking->refresh()->load(['journey.train', 'passengers.seat']));
     }
 }
