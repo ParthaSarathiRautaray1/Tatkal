@@ -8,12 +8,37 @@ use App\Models\Passenger;
 use App\Models\Seat;
 use App\Models\Train;
 use App\Models\User;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 class JourneyAuditTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_audit_passes_when_each_confirmed_booking_has_its_own_berth(): void
+    {
+        $train = Train::create(['train_no' => '12001', 'name' => 'Express 1']);
+        $journey = Journey::create([
+            'train_id' => $train->id,
+            'journey_date' => '2026-12-07',
+            'tatkal_opens_at' => '2026-12-06 10:00:00',
+        ]);
+        $firstSeat = $this->makeSeat($journey, 1, 'BOOKED');
+        $secondSeat = $this->makeSeat($journey, 2, 'BOOKED');
+
+        $this->book(User::factory()->create(), $journey, $firstSeat, '1111111111');
+        $this->book(User::factory()->create(), $journey, $secondSeat, '2222222222');
+
+        $this->actingAs(User::factory()->create())
+            ->getJson("/api/v1/journeys/{$journey->id}/audit")
+            ->assertOk()
+            ->assertJsonPath('data.summary.confirmed_bookings', 2)
+            ->assertJsonPath('data.summary.berths_sold', 2)
+            ->assertJsonPath('data.summary.berths_sold_twice', 0)
+            ->assertJsonPath('data.summary.passengers_without_own_berth', 0);
+    }
 
     public function test_audit_shows_a_berth_sold_to_two_bookings(): void
     {
@@ -26,6 +51,9 @@ class JourneyAuditTest extends TestCase
         $raceBerth = $this->makeSeat($journey, 1, 'BOOKED');
         $cleanBerth = $this->makeSeat($journey, 2, 'BOOKED');
         $this->makeSeat($journey, 3, 'AVAILABLE');
+
+        // The database refuses this since 03.3, so drop the rule to rebuild the old Run B data.
+        Schema::table('booking_seats', fn (Blueprint $table) => $table->dropUnique(['seat_id']));
 
         // The Run B race: two people get berth S1-1, one gets S1-2.
         $asha = User::factory()->create(['name' => 'Asha']);

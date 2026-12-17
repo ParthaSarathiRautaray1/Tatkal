@@ -10,6 +10,8 @@ use App\Models\Booking;
 use App\Models\Passenger;
 use App\Models\Seat;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -52,18 +54,20 @@ class BookingController extends Controller
         $count = count($passengers);
 
         $booking = DB::transaction(function () use ($request, $data, $passengers, $count): Booking {
-            // Step 1: Find available seats
+            // Step 1: Find available seats and lock them (SELECT ... FOR UPDATE SKIP LOCKED).
+            // Berths a rival is booking right now are skipped, so nobody waits: each request takes different ones.
             $seats = Seat::where('journey_id', $data['journey_id'])
                 ->where('quota', 'TQ')
                 ->where('status', 'AVAILABLE')
                 ->limit($count)
+                ->lock($this->freeSeatLock())
                 ->get();
 
             if ($seats->count() < $count) {
                 abort(409, 'Not enough Tatkal seats left for '.$count.' passenger(s).');
             }
 
-            // Step 2: Simulate some processing time
+            // Step 2: Simulate some processing time before claiming the seats
             usleep(50000);
 
             // Step 3: Create booking
@@ -75,15 +79,28 @@ class BookingController extends Controller
                 'fare_paise' => self::FARE_PER_PASSENGER * $count,
             ]);
 
-            // Step 4: Attach seats to booking
-            $booking->seats()->attach($seats->pluck('id'));
-
-            // Step 5: Mark seats as booked
-            Seat::whereIn('id', $seats->pluck('id'))
+            // Step 4: Claim only seats that are still available.
+            // The lock in step 1 should make a lost claim impossible; this check stays as a safety net.
+            // claimedSeats stores number bcoz sql query return the number of row affect later we match with count to get appropriate bookings
+            $claimedSeats = Seat::whereIn('id', $seats->pluck('id'))
+                ->where('status', 'AVAILABLE')
                 ->update([
                     'status' => 'BOOKED',
                     'booking_id' => $booking->id,
                 ]);
+
+            if ($claimedSeats !== $count) {
+                abort(409, 'Not enough Tatkal seats left for '.$count.' passenger(s).');
+            }
+
+            // Step 5: Attach the seats after this request has claimed all of them.
+            // Safety net: booking_seats.seat_id is unique, so the database refuses a berth someone
+            try {
+                $booking->seats()->attach($seats->pluck('id'));
+            } catch (UniqueConstraintViolationException $exception) {
+                report($exception);
+                abort(409, 'One of these berths was just sold to someone else.');
+            }
 
             // Step 6: Save passengers
             foreach ($passengers as $index => $passenger) {
@@ -100,6 +117,22 @@ class BookingController extends Controller
 
         // A resource for a model that was just created is sent with 201 Created.
         return BookingResource::make($booking->load(['journey.train', 'passengers.seat']));
+    }
+
+    /**
+     * SKIP LOCKED needs MySQL 8.0.1 or MariaDB 10.6. Older servers reject it as a syntax error,
+     * so there we return true, which is lockForUpdate(): still correct, but buyers queue.
+     */
+    private function freeSeatLock(): string|bool
+    {
+        $connection = DB::connection();
+
+        if ($connection instanceof MySqlConnection
+            && version_compare($connection->getServerVersion(), $connection->isMaria() ? '10.6.0' : '8.0.1', '<')) {
+            return true;
+        }
+
+        return 'for update skip locked';
     }
 
     /**
@@ -138,20 +171,34 @@ class BookingController extends Controller
             abort(409, 'Booking '.$pnr.' is already cancelled.');
         }
 
-        // Step 4: Cancel booking
-        $booking->update([
-            'status' => 'CANCELLED',
-        ]);
+        // All or nothing: a berth must never be AVAILABLE while booking_seats still holds it.
+        DB::transaction(function () use ($booking): void {
+            // Step 4: Cancel booking, but only if it is still the version we read above (optimistic locking).
+            // No row is locked while we check; 0 rows updated means another request changed it first.
+            $updatedRows = Booking::whereKey($booking->id)
+                ->where('version', $booking->version)
+                ->update([
+                    'status' => 'CANCELLED',
+                    'version' => $booking->version + 1,
+                ]);
 
-        // Step 5: Release booked seats
-        Seat::where('booking_id', $booking->id)
-            ->update([
-                'status' => 'AVAILABLE',
-                'booking_id' => null,
-            ]);
+            if ($updatedRows === 0) {
+                abort(409, 'Booking '.$booking->pnr.' was just changed by another request. Reload it and try again.');
+            }
 
-        // Step 6: Return the updated booking
+            // deletes all pivot records belonging to booking 501.
+            $booking->seats()->detach();
+
+            Seat::where('booking_id', $booking->id)
+                ->update([
+                    'status' => 'AVAILABLE',
+                    'booking_id' => null,
+                ]);
+        });
+
+        // Step 6: Return the updated booking. The update above went straight to the database,
+        // so $booking still holds the old status until it is refreshed.
         // make => want to return one booking
-        return BookingResource::make($booking->load(['journey.train', 'passengers.seat']));
+        return BookingResource::make($booking->refresh()->load(['journey.train', 'passengers.seat']));
     }
 }

@@ -9,9 +9,9 @@ with() =	Define additional response data	Define inside Resource class
 
 
 
-rate limit done 
+1 . rate limit done 
 
-Idempotency starting
+2 . Idempotency starting
 
 First understand the actual problem in Tatkalism
 Suppose you are booking a Tatkal ticket.
@@ -99,3 +99,6 @@ The important thing:
 - Retry: use key A again.
 - Another new booking: generate key B.
 The key identifies the user's intention, not an individual HTTP request.
+
+
+
