@@ -71,9 +71,9 @@ class SeatRaceTest extends TestCase
 
     /**
      * SQLite has no row locks and drops FOR UPDATE from the SQL, so this grammar leaves a comment
-     * in its place. It proves the lock is asked for; the waiting itself needs MySQL and parallel requests.
+     * in its place. It proves the lock is asked for; the skipping itself needs MySQL and parallel requests.
      */
-    public function test_the_free_berths_are_locked_while_they_are_read(): void
+    public function test_the_free_berths_are_locked_and_berths_locked_by_others_are_skipped(): void
     {
         $journey = $this->makeJourney();
         $this->makeSeat($journey, 1);
@@ -82,7 +82,7 @@ class SeatRaceTest extends TestCase
         {
             protected function compileLock(Builder $query, $value): string
             {
-                return $value === true ? '/* for update */' : '';
+                return '/* '.($value === true ? 'for update' : $value).' */';
             }
         });
         $freeBerthReads = [];
@@ -95,7 +95,7 @@ class SeatRaceTest extends TestCase
         $this->book(User::factory()->create(), $journey, 1)->assertCreated();
 
         $this->assertCount(1, $freeBerthReads);
-        $this->assertStringEndsWith('/* for update */', $freeBerthReads[0]);
+        $this->assertStringEndsWith('/* for update skip locked */', $freeBerthReads[0]);
     }
 
     public function test_more_buyers_than_berths_sells_each_berth_exactly_once(): void

@@ -10,6 +10,7 @@ use App\Models\Booking;
 use App\Models\Passenger;
 use App\Models\Seat;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
@@ -53,14 +54,13 @@ class BookingController extends Controller
         $count = count($passengers);
 
         $booking = DB::transaction(function () use ($request, $data, $passengers, $count): Booking {
-            // Step 1: Find available seats and lock them (SELECT ... FOR UPDATE).
-            // A rival asking for the same berths waits here until this transaction ends,
-            // then sees them as BOOKED and gets the next free ones.
+            // Step 1: Find available seats and lock them (SELECT ... FOR UPDATE SKIP LOCKED).
+            // Berths a rival is booking right now are skipped, so nobody waits: each request takes different ones.
             $seats = Seat::where('journey_id', $data['journey_id'])
                 ->where('quota', 'TQ')
                 ->where('status', 'AVAILABLE')
                 ->limit($count)
-                ->lockForUpdate()
+                ->lock($this->freeSeatLock())
                 ->get();
 
             if ($seats->count() < $count) {
@@ -117,6 +117,22 @@ class BookingController extends Controller
 
         // A resource for a model that was just created is sent with 201 Created.
         return BookingResource::make($booking->load(['journey.train', 'passengers.seat']));
+    }
+
+    /**
+     * SKIP LOCKED needs MySQL 8.0.1 or MariaDB 10.6. Older servers reject it as a syntax error,
+     * so there we return true, which is lockForUpdate(): still correct, but buyers queue.
+     */
+    private function freeSeatLock(): string|bool
+    {
+        $connection = DB::connection();
+
+        if ($connection instanceof MySqlConnection
+            && version_compare($connection->getServerVersion(), $connection->isMaria() ? '10.6.0' : '8.0.1', '<')) {
+            return true;
+        }
+
+        return 'for update skip locked';
     }
 
     /**
