@@ -56,9 +56,11 @@ class BookingController extends Controller
         $booking = DB::transaction(function () use ($request, $data, $passengers, $count): Booking {
             // Step 1: Find available seats and lock them (SELECT ... FOR UPDATE SKIP LOCKED).
             // Berths a rival is booking right now are skipped, so nobody waits: each request takes different ones.
+            // Always lock in seat id order: two groups then never hold one berth each and wait for the other's (deadlock).
             $seats = Seat::where('journey_id', $data['journey_id'])
                 ->where('quota', 'TQ')
                 ->where('status', 'AVAILABLE')
+                ->orderBy('id')
                 ->limit($count)
                 ->lock($this->freeSeatLock())
                 ->get();
@@ -172,6 +174,8 @@ class BookingController extends Controller
         }
 
         // All or nothing: a berth must never be AVAILABLE while booking_seats still holds it.
+        // If MySQL picks this transaction as a deadlock victim, it was rolled back whole, so Laravel runs it again
+        // (up to tatkal.deadlock_attempts times). Booking retries in EnsureIdempotency instead, which owns its transaction.
         DB::transaction(function () use ($booking): void {
             // Step 4: Cancel booking, but only if it is still the version we read above (optimistic locking).
             // No row is locked while we check; 0 rows updated means another request changed it first.
@@ -194,7 +198,7 @@ class BookingController extends Controller
                     'status' => 'AVAILABLE',
                     'booking_id' => null,
                 ]);
-        });
+        }, config('tatkal.deadlock_attempts'));
 
         // Step 6: Return the updated booking. The update above went straight to the database,
         // so $booking still holds the old status until it is refreshed.

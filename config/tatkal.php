@@ -43,4 +43,17 @@ return [
 
     'idempotency_stale_after_seconds' => (int) env('TATKAL_IDEMPOTENCY_STALE_AFTER', 60),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Deadlock retries
+    |--------------------------------------------------------------------------
+    |
+    | When two transactions wait for each other, MySQL rolls one back with
+    | error 1213 ("try restarting transaction"). Booking and cancelling run
+    | the whole transaction again, up to this many attempts in all. 1 = no retry.
+    |
+    */
+
+    'deadlock_attempts' => (int) env('TATKAL_DEADLOCK_ATTEMPTS', 3),
+
 ];

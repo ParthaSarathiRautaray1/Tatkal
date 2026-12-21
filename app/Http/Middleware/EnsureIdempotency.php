@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Http\ApiError;
 use App\Models\IdempotencyKey;
 use Closure;
+use Illuminate\Database\DetectsConcurrencyErrors;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -12,9 +13,10 @@ use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
-
 class EnsureIdempotency
 {
+    use DetectsConcurrencyErrors;
+
     public const HEADER = 'Idempotency-Key';
 
     public const REPLAYED_HEADER = 'Idempotent-Replayed';
@@ -73,7 +75,6 @@ class EnsureIdempotency
         // if catch found duplicate entry then we retrive the respective users details and its key
         $existing = IdempotencyKey::where('user_id', $userId)->where('key', $key)->first();
 
-
         // if the request failed inside booking controller then db roll back delete the idempotency db row with its key so it show null
         if ($existing === null) {
             return $this->inProgress();
@@ -113,7 +114,6 @@ class EnsureIdempotency
         return $this->inProgress();
     }
 
-
     // saying client for a retry
     private function inProgress(): JsonResponse
     {
@@ -123,7 +123,6 @@ class EnsureIdempotency
             code: 'idempotency_key_in_progress',
         );
     }
-
 
     // The old idempotency key is expired, so middleware allows a new request to take ownership of it.
     private function takeOver(IdempotencyKey $existing, string $requestHash): ?IdempotencyKey
@@ -149,16 +148,41 @@ class EnsureIdempotency
      */
     private function runAndRemember(IdempotencyKey $claim, Request $request, Closure $next): Response
     {
-        DB::beginTransaction();
+        $attempts = max(1, (int) config('tatkal.deadlock_attempts'));
 
-        try {
-            // Exceptions inside the controller are already turned into error responses here.
-            $response = $next($request);
-        } catch (Throwable $exception) {
+        for ($attempt = 1; ; $attempt++) {
+            DB::beginTransaction();
+
+            try {
+                // Exceptions inside the controller are already turned into error responses here.
+                $response = $next($request);
+            } catch (Throwable $exception) {
+                DB::rollBack();
+                $claim->delete();
+
+                throw $exception;
+            }
+
+            if (! $this->lostADeadlock($response)) {
+                break;
+            }
+
+            // MySQL already undid the whole transaction, so running the booking again from the start is safe.
             DB::rollBack();
-            $claim->delete();
 
-            throw $exception;
+            if ($attempt >= $attempts) {
+                $claim->delete();
+
+                return ApiError::response(
+                    503,
+                    'Too many people are booking these berths at once. Retry in a moment with the same Idempotency-Key.',
+                    headers: ['Retry-After' => '1'],
+                    code: 'busy_try_again',
+                );
+            }
+
+            // Wait a short, random time, so the two transactions do not collide again straight away.
+            usleep(random_int(10_000, 50_000) * $attempt);
         }
 
         // after try successfully return from booking controller with its response and store as $respose
@@ -180,6 +204,17 @@ class EnsureIdempotency
         return $response;
     }
 
+    /**
+     * Was the booking rolled back as a deadlock victim (MySQL error 1213)?
+     * Laravel has already turned the exception into a 500 response; the exception stays on it.
+     * Each deadlock is still reported to the log, so you can see how often they happen.
+     */
+    private function lostADeadlock(Response $response): bool
+    {
+        $exception = $response->exception ?? null;
+
+        return $exception instanceof Throwable && $this->causedByConcurrencyError($exception);
+    }
 
     private function shouldRemember(Response $response): bool
     {
@@ -195,7 +230,7 @@ class EnsureIdempotency
         ]);
     }
 
-    //not only checking the idempotency key , also checking whether the client is sending the same request body with that key.
+    // not only checking the idempotency key , also checking whether the client is sending the same request body with that key.
     // so we create a unique hash calculated from the request details.
 
     private function fingerprint(Request $request): string

@@ -96,6 +96,7 @@ class SeatRaceTest extends TestCase
 
         $this->assertCount(1, $freeBerthReads);
         $this->assertStringEndsWith('/* for update skip locked */', $freeBerthReads[0]);
+        $this->assertStringContainsString('order by "id" asc', $freeBerthReads[0], 'Berths must be locked in id order, or two groups can deadlock.');
     }
 
     public function test_more_buyers_than_berths_sells_each_berth_exactly_once(): void
