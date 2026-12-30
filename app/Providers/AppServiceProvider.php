@@ -4,10 +4,15 @@ namespace App\Providers;
 
 use App\Http\ApiError;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Database\Connection;
+use Illuminate\Database\Events\ConnectionEstablished;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use RuntimeException;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -25,6 +30,36 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureRateLimiting();
+
+        Event::listen(ConnectionEstablished::class, function (ConnectionEstablished $event): void {
+            $this->ensureReadCommitted($event->connection);
+        });
+    }
+
+    /**
+     * Booking is only correct under READ COMMITTED (see config/database.php and M03 03.8).
+     * Ask the server what this session really got, instead of trusting the config, and stop if it is anything else.
+     *
+     * @throws RuntimeException
+     */
+    public function ensureReadCommitted(Connection $connection): void
+    {
+        if (! $connection instanceof MySqlConnection) {
+            return;
+        }
+
+        // MariaDB before 11.1 only knows the old name of the variable.
+        $variable = $connection->isMaria() ? '@@session.tx_isolation' : '@@session.transaction_isolation';
+        $level = $connection->selectOne("select {$variable} as level")->level;
+
+        if ($level !== 'READ-COMMITTED') {
+            throw new RuntimeException(sprintf(
+                'Database connection [%s] runs %s, but bookings need READ COMMITTED: under REPEATABLE READ, '
+                .'locks on other journeys\' berths give false "sold out" answers. Set isolation_level to READ COMMITTED in config/database.php.',
+                $connection->getName(),
+                $level,
+            ));
+        }
     }
 
     /**

@@ -59,9 +59,11 @@ return [
             'prefix_indexes' => true,
             'strict' => true,
             'engine' => null,
-            // M03 step 03.5: under the default REPEATABLE READ a locking read keeps locks on every row it
-            // scanned, so SKIP LOCKED skips free berths of other journeys and reports a false "sold out".
-            'isolation_level' => env('DB_ISOLATION_LEVEL', 'READ COMMITTED'),
+            // M03 03.5 + 03.8: under the default REPEATABLE READ a locking read keeps locks on every row it
+            // scanned, so SKIP LOCKED skips free berths of other journeys and reports a false "sold out",
+            // and the "sold out or busy?" count reads an old snapshot. Not an env setting on purpose:
+            // AppServiceProvider refuses any MySQL connection that is not READ COMMITTED.
+            'isolation_level' => 'READ COMMITTED',
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 Mysql::ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
             ]) : [],
@@ -82,6 +84,8 @@ return [
             'prefix_indexes' => true,
             'strict' => true,
             'engine' => null,
+            // Same reason as the mysql connection above.
+            'isolation_level' => 'READ COMMITTED',
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 Mysql::ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
             ]) : [],
