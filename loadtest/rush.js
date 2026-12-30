@@ -40,8 +40,8 @@ const BASE = __ENV.BASE || 'http://127.0.0.1:8000';
 const JOURNEY_ID = Number(__ENV.JOURNEY || 1); // journey 1 = the hot train
 const USERS = 5000;                            // users seeded by TatkalSeeder
 
-// 409 "sold out" and 429 "slow down" are correct answers, not failures.
-http.setResponseCallback(http.expectedStatuses(201, 409, 429));
+// 409 "sold out", 429 "slow down" and 503 "busy, try again" are correct answers, not failures.
+http.setResponseCallback(http.expectedStatuses(201, 409, 429, 503));
 
 export default function () {
   const userId = Math.floor(Math.random() * USERS) + 1;
@@ -65,6 +65,7 @@ export default function () {
     'booked (201)': (r) => r.status === 201,
     'sold out (409)': (r) => r.status === 409,
     'rate limited (429)': (r) => r.status === 429,
-    'answered (201, 409 or 429)': (r) => [201, 409, 429].includes(r.status),
+    'busy (503)': (r) => r.status === 503,
+    'answered (201, 409, 429 or 503)': (r) => [201, 409, 429, 503].includes(r.status),
   });
 }

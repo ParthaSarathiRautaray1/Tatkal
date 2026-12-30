@@ -11,6 +11,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 use Throwable;
 
 class EnsureIdempotency
@@ -163,11 +164,11 @@ class EnsureIdempotency
                 throw $exception;
             }
 
-            if (! $this->lostADeadlock($response)) {
+            if (! $this->lostADeadlock($response) && ! $this->berthsAreBusy($response)) {
                 break;
             }
 
-            // MySQL already undid the whole transaction, so running the booking again from the start is safe.
+            // Undo everything (after a deadlock MySQL already has) and release our locks, so running the booking again is safe.
             DB::rollBack();
 
             if ($attempt >= $attempts) {
@@ -181,7 +182,7 @@ class EnsureIdempotency
                 );
             }
 
-            // Wait a short, random time, so the two transactions do not collide again straight away.
+            // Wait a short, random time, so a rival can finish and the two do not collide again straight away.
             usleep(random_int(10_000, 50_000) * $attempt);
         }
 
@@ -214,6 +215,14 @@ class EnsureIdempotency
         $exception = $response->exception ?? null;
 
         return $exception instanceof Throwable && $this->causedByConcurrencyError($exception);
+    }
+
+    /**
+     * Too few free berths, but only because other bookings have them locked (see BookingController@store).
+     */
+    private function berthsAreBusy(Response $response): bool
+    {
+        return ($response->exception ?? null) instanceof ServiceUnavailableHttpException;
     }
 
     private function shouldRemember(Response $response): bool

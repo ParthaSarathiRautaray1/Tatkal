@@ -15,6 +15,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
 /**
  * Validation lives in App\Http\Requests, the JSON shape in App\Http\Resources,
@@ -66,6 +67,12 @@ class BookingController extends Controller
                 ->get();
 
             if ($seats->count() < $count) {
+                // SKIP LOCKED hides berths a rival holds but may still give back. Only a normal read can tell
+                // "sold out" from "busy". Busy is a 503, which EnsureIdempotency retries and never remembers.
+                if ($this->hasEnoughUnsoldSeats((int) $data['journey_id'], $count)) {
+                    throw new ServiceUnavailableHttpException(1, 'Other people are booking these berths right now. Try again in a moment.');
+                }
+
                 abort(409, 'Not enough Tatkal seats left for '.$count.' passenger(s).');
             }
 
@@ -119,6 +126,19 @@ class BookingController extends Controller
 
         // A resource for a model that was just created is sent with 201 Created.
         return BookingResource::make($booking->load(['journey.train', 'passengers.seat']));
+    }
+
+    /**
+     * A plain read without a lock: it also sees berths locked by bookings that have not committed yet.
+     */
+    private function hasEnoughUnsoldSeats(int $journeyId, int $count): bool
+    {
+        return Seat::where('journey_id', $journeyId)
+            ->where('quota', 'TQ')
+            ->where('status', 'AVAILABLE')
+            ->limit($count)
+            ->pluck('id')
+            ->count() >= $count;
     }
 
     /**

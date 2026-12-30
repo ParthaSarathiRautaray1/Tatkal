@@ -51,6 +51,8 @@ return [
     | When two transactions wait for each other, MySQL rolls one back with
     | error 1213 ("try restarting transaction"). Booking and cancelling run
     | the whole transaction again, up to this many attempts in all. 1 = no retry.
+    | Booking uses the same limit when the last berths are locked by others but
+    | not sold yet; after the last attempt it answers 503 busy_try_again.
     |
     */
 
