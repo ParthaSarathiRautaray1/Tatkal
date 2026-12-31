@@ -37,7 +37,25 @@ class JourneyAuditTest extends TestCase
             ->assertJsonPath('data.summary.confirmed_bookings', 2)
             ->assertJsonPath('data.summary.berths_sold', 2)
             ->assertJsonPath('data.summary.berths_sold_twice', 0)
-            ->assertJsonPath('data.summary.passengers_without_own_berth', 0);
+            ->assertJsonPath('data.summary.passengers_without_own_berth', 0)
+            ->assertJsonPath('data.summary.berths_lost', 0);
+    }
+
+    public function test_audit_shows_a_berth_that_is_booked_but_held_by_no_confirmed_ticket(): void
+    {
+        $train = Train::create(['train_no' => '12001', 'name' => 'Express 1']);
+        $journey = Journey::create([
+            'train_id' => $train->id,
+            'journey_date' => '2026-12-07',
+            'tatkal_opens_at' => '2026-12-06 10:00:00',
+        ]);
+        $this->makeSeat($journey, 1, 'BOOKED');
+
+        $this->actingAs(User::factory()->create())
+            ->getJson("/api/v1/journeys/{$journey->id}/audit")
+            ->assertOk()
+            ->assertJsonPath('data.summary.berths_sold', 0)
+            ->assertJsonPath('data.summary.berths_lost', 1);
     }
 
     public function test_audit_shows_a_berth_sold_to_two_bookings(): void

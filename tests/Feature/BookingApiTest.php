@@ -243,6 +243,8 @@ class BookingApiTest extends TestCase
         $user = User::factory()->create();
         $booking = $this->makeBooking($user, $journey, '1111111111');
         $seat = $this->makeSeat($journey, 1, $booking);
+        $booking->seats()->attach($seat->id);
+        Passenger::create(['booking_id' => $booking->id, 'name' => 'Asha', 'age' => 30, 'seat_id' => $seat->id]);
 
         $this->actingAs($user)->postJson('/api/v1/bookings/1111111111/cancel')
             ->assertOk()

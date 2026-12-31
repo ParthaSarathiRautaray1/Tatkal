@@ -115,6 +115,7 @@ class JourneyController extends Controller
                 'berths_sold_twice' => $berths->where('times_sold', '>', 1)->count(),
                 'worst_times_sold' => (int) $berths->max('times_sold'),
                 'passengers_without_own_berth' => $berths->sum('times_sold') - $berthsSold,
+                'berths_lost' => $berths->where('status', 'BOOKED')->where('times_sold', 0)->count(),
             ],
             'berths' => $berths->values(),
         ]);

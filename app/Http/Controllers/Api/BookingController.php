@@ -15,6 +15,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use RuntimeException;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
 /**
@@ -210,17 +211,35 @@ class BookingController extends Controller
                 abort(409, 'Booking '.$booking->pnr.' was just changed by another request. Reload it and try again.');
             }
 
-            // deletes all pivot records belonging to booking 501.
+            // Step 5: Which berths does this ticket hold? booking_seats knows, and its primary key starts
+            // with booking_id, so this is an index lookup. (seats.booking_id has no index: asking seats would scan 7.7M rows.)
+            $seatIds = $booking->seats()->allRelatedIds();
+            $passengerCount = $booking->passengers()->count();
+
+            // Step 6: Let go of the berths: delete the "who holds it now" rows, then free exactly those seats by
+            // primary key. A seat that no longer says it belongs to this booking is not touched.
             $booking->seats()->detach();
 
-            Seat::where('booking_id', $booking->id)
+            $freedSeats = Seat::whereIn('id', $seatIds)
+                ->where('booking_id', $booking->id)
                 ->update([
                     'status' => 'AVAILABLE',
                     'booking_id' => null,
                 ]);
+
+         
+            if ($passengerCount === 0 || $seatIds->count() !== $passengerCount || $freedSeats !== $passengerCount) {
+                throw new RuntimeException(sprintf(
+                    'Cancelling booking %s would free %d of its %d berths (booking_seats lists %d). Nothing was changed.',
+                    $booking->pnr,
+                    $freedSeats,
+                    $passengerCount,
+                    $seatIds->count(),
+                ));
+            }
         }, config('tatkal.deadlock_attempts'));
 
-        // Step 6: Return the updated booking. The update above went straight to the database,
+        // Step 7: Return the updated booking. The update above went straight to the database,
         // so $booking still holds the old status until it is refreshed.
         // make => want to return one booking
         return BookingResource::make($booking->refresh()->load(['journey.train', 'passengers.seat']));

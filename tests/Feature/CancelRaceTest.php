@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Booking;
 use App\Models\Journey;
+use App\Models\Passenger;
 use App\Models\Seat;
 use App\Models\Train;
 use App\Models\User;
@@ -122,6 +123,8 @@ class CancelRaceTest extends TestCase
             'booking_id' => $booking->id,
         ]);
         $booking->seats()->attach($seat->id);
+        // Every real booking has one passenger per berth; cancel checks that it frees that many (03.9).
+        Passenger::create(['booking_id' => $booking->id, 'name' => 'Asha', 'age' => 30, 'seat_id' => $seat->id]);
 
         // The database fills in version, so read the row back.
         return $booking->refresh();
